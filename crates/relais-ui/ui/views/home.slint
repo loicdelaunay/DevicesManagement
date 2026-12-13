@@ -55,8 +55,42 @@ export component HomeView {
                 padding_bottom: 24px;
                 spacing: 16px;
 
+                // Autorisations manquantes (téléphone)
+                if AppState.mobile && AppState.missing_permissions > 0 : FilledCard {
+                    clickable: true;
+                    clicked => {
+                        root.navigate(7);
+                    }
+                    HorizontalLayout {
+                        padding: 16px;
+                        spacing: 14px;
+                        InitialsAvatar {
+                            width: 40px;
+                            icon: AppIcons.lock;
+                            background: MaterialPalette.error_container;
+                            foreground: MaterialPalette.on_error_container;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal_stretch: 1;
+                            MaterialText {
+                                text: AppState.missing_permissions + " autorisation(s) à accorder";
+                                style: MaterialTypography.title_medium;
+                                color: MaterialPalette.on_surface;
+                            }
+                            MaterialText {
+                                text: "Touchez ici pour partager notifications, SMS et appels.";
+                                wrap: word_wrap;
+                                overflow: clip;
+                                style: MaterialTypography.body_medium;
+                                color: MaterialPalette.on_surface_variant;
+                            }
+                        }
+                    }
+                }
+
                 // Carte du téléphone
-                FilledCard {
+                if !AppState.mobile : FilledCard {
                     HorizontalLayout {
                         padding: 20px;
                         spacing: 16px;

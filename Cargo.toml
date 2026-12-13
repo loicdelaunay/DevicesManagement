@@ -10,6 +10,7 @@ members = [
     "apps/server",
     "apps/cli",
     "apps/desktop",
+    "apps/android/rust",
 ]
 # The desktop app pulls the GUI stack; keep `cargo test` at the root fast and headless.
 default-members = [
@@ -28,7 +29,6 @@ edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/loicdelaunay/DevicesManagement"
-authors = ["Relais contributors"]
 
 [workspace.dependencies]
 relais-proto = { path = "crates/relais-proto" }
@@ -37,7 +37,6 @@ relais-store = { path = "crates/relais-store" }
 relais-net = { path = "crates/relais-net" }
 relais-core = { path = "crates/relais-core" }
 relais-ui = { path = "crates/relais-ui" }
-relais-server = { path = "apps/server" }
 
 anyhow = "1"
 thiserror = "2"

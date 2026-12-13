@@ -24,11 +24,13 @@ jobs:
     name: Format, clippy et tests (Linux)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
+      - name: Bibliothèques système de l'interface (Slint)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev
       - name: Formatage
         run: cargo fmt --all --check
       - name: Clippy
@@ -44,7 +46,7 @@ jobs:
         os: [windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Compilation
@@ -52,11 +54,41 @@ jobs:
       - name: Tests du moteur client
         run: cargo test -p relais-core -p relais-store -p relais-crypto -p relais-proto
 
+  android:
+    name: Application Android (APK)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Tests du pont Android (hôte)
+        run: cargo test -p relais-android
+      - name: Construction de l'APK (bibliothèque Rust + interface Slint + services Kotlin) et lint
+        working-directory: apps/android
+        run: ./gradlew assembleDebug lintDebug --console=plain
+      - uses: actions/upload-artifact@v5
+        with:
+          name: relais-android-debug
+          path: apps/android/app/build/outputs/apk/debug/*.apk
+          retention-days: 14
+
   server-image:
     name: Image Docker du serveur
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Construction de l'image
         run: docker build -f deploy/Dockerfile -t relais-server:ci .
       - name: Essai de l'image

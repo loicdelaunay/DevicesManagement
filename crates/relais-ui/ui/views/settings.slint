@@ -86,12 +86,52 @@ export component SettingsView {
                     }
                 }
 
-                MaterialText {
+                if AppState.mobile : MaterialText {
+                    text: "Autorisations";
+                    style: MaterialTypography.title_small;
+                    color: MaterialPalette.primary;
+                }
+                if AppState.mobile : MaterialText {
+                    text: "Relais lit les notifications, SMS et appels de ce téléphone pour les afficher sur vos ordinateurs. Installé hors du Play Store, Android peut griser l'accès aux notifications : ouvrez alors Infos de l'appli › ⋮ › « Autoriser les paramètres restreints ».";
+                    wrap: word_wrap;
+                    overflow: clip;
+                    style: MaterialTypography.body_medium;
+                    color: MaterialPalette.on_surface_variant;
+                }
+                if AppState.mobile : OutlinedCard {
+                    VerticalLayout {
+                        for p[i] in AppState.permissions : VerticalLayout {
+                            if i > 0 : HorizontalDivider { }
+                            SettingRow {
+                                icon: p.granted ? AppIcons.check : AppIcons.lock;
+                                title: p.title;
+                                text: p.description;
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal_stretch: 0;
+                                    if p.granted : MaterialText {
+                                        text: "Accordée";
+                                        style: MaterialTypography.label_large;
+                                        color: #2e7d32;
+                                    }
+                                    if !p.granted : TextButton {
+                                        text: "Autoriser";
+                                        clicked => {
+                                            AppState.request_permission(p.id);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if !AppState.mobile : MaterialText {
                     text: "Arrière-plan";
                     style: MaterialTypography.title_small;
                     color: MaterialPalette.primary;
                 }
-                OutlinedCard {
+                if !AppState.mobile : OutlinedCard {
                     VerticalLayout {
                         SettingRow {
                             icon: AppIcons.power_settings_new;

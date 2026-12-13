@@ -42,6 +42,44 @@ pub trait Hooks: Send + Sync + 'static {
     }
     /// Un appareil demande à celui-ci de sonner.
     fn ring(&self) {}
+
+    /// Démarre le client. Par défaut, un client propre à l'interface ; sur
+    /// Android, le client est partagé avec le service d'arrière-plan.
+    fn start_client(
+        &self,
+        profile: &Profile,
+        options: ClientOptions,
+        runtime: &Handle,
+    ) -> Result<Arc<Client>> {
+        let _guard = runtime.enter();
+        Ok(Arc::new(Client::start(profile.clone(), options)?))
+    }
+
+    /// Le client va être arrêté (dissociation de l'appareil).
+    fn stop_client(&self) {}
+
+    /// La plateforme exécute elle-même les commandes reçues (Android) :
+    /// l'interface ne doit pas y répondre.
+    fn handles_commands(&self) -> bool {
+        false
+    }
+
+    /// Autorisations système nécessaires (vide sur desktop).
+    fn permissions(&self) -> Vec<Permission> {
+        Vec::new()
+    }
+
+    /// Ouvre l'écran système permettant d'accorder une autorisation.
+    fn request_permission(&self, _id: &str) {}
+}
+
+/// Autorisation système affichée dans les paramètres (Android).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Permission {
+    pub id: String,
+    pub title: String,
+    pub description: String,
+    pub granted: bool,
 }
 
 /// Préférences d'interface (`preferences.toml` dans le dossier de l'appareil).
@@ -131,7 +169,25 @@ pub fn bind(ui: &AppWindow, profile: Profile, runtime: Handle, hooks: Arc<dyn Ho
     state.set_theme_mode(prefs.theme_mode);
     state.set_desktop_notifications(prefs.desktop_notifications);
     state.set_autostart(shared.hooks.autostart_enabled());
+    state.set_mobile(shared.hooks.device_kind() != DeviceKind::Desktop);
     register_callbacks(ui, &shared);
+    refresh_permissions(ui, &shared);
+    if state.get_mobile() {
+        // Les autorisations changent hors de l'application (écrans système).
+        let weak = ui.as_weak();
+        let shared2 = shared.clone();
+        let timer = slint::Timer::default();
+        timer.start(
+            slint::TimerMode::Repeated,
+            Duration::from_secs(2),
+            move || {
+                if let Some(ui) = weak.upgrade() {
+                    refresh_permissions(&ui, &shared2);
+                }
+            },
+        );
+        std::mem::forget(timer);
+    }
 
     if shared.profile.is_paired() {
         start_client(ui, &shared);
@@ -145,13 +201,11 @@ fn start_client(ui: &AppWindow, shared: &Arc<Shared>) {
         app_version: relais_core::app_version().to_owned(),
         platform: shared.hooks.platform().to_owned(),
     };
-    let profile = shared.profile.clone();
-    let started = {
-        let _guard = shared.runtime.enter();
-        Client::start(profile, options)
-    };
+    let started = shared
+        .hooks
+        .start_client(&shared.profile, options, &shared.runtime);
     let client = match started {
-        Ok(c) => Arc::new(c),
+        Ok(c) => c,
         Err(e) => {
             tracing::error!("démarrage du client : {e:#}");
             show_toast(ui, &format!("Impossible de démarrer : {e}"));
@@ -251,6 +305,7 @@ fn handle_client_event(
                 }
             }
         }
+        ClientEvent::Command(_) if shared.hooks.handles_commands() => {}
         ClientEvent::Command(cmd) => match &cmd.body {
             Some(command::Body::Ring(_)) => {
                 let from = client.state().device_name(&cmd.origin).to_owned();
@@ -622,6 +677,11 @@ fn with_client(ui: &AppWindow, shared: &Arc<Shared>, f: impl FnOnce(&Client) -> 
 fn register_callbacks(ui: &AppWindow, shared: &Arc<Shared>) {
     let state = ui.global::<AppState>();
 
+    {
+        let shared = shared.clone();
+        state.on_request_permission(move |id| shared.hooks.request_permission(&id));
+    }
+
     // Appairage.
     {
         let weak = ui.as_weak();
@@ -913,6 +973,7 @@ fn register_callbacks(ui: &AppWindow, shared: &Arc<Shared>) {
             let shared2 = shared.clone();
             let weak = weak.clone();
             shared.runtime.spawn(async move {
+                shared2.hooks.stop_client();
                 if let Some(client) = client {
                     client.shutdown().await;
                 }
@@ -931,6 +992,23 @@ fn register_callbacks(ui: &AppWindow, shared: &Arc<Shared>) {
             ui.global::<AppState>().set_connection("offline".into());
         });
     }
+}
+
+fn refresh_permissions(ui: &AppWindow, shared: &Arc<Shared>) {
+    let permissions = shared.hooks.permissions();
+    let app = ui.global::<AppState>();
+    app.set_missing_permissions(permissions.iter().filter(|p| !p.granted).count() as i32);
+    app.set_permissions(model(
+        permissions
+            .into_iter()
+            .map(|p| PermissionItem {
+                id: p.id.into(),
+                title: p.title.into(),
+                description: p.description.into(),
+                granted: p.granted,
+            })
+            .collect(),
+    ));
 }
 
 fn dismiss(ui: &AppWindow, shared: &Arc<Shared>, origin: &str, key: &str) {

@@ -21,7 +21,7 @@ notifications, SMS, appels, fichiers et prise de contrôle du téléphone depuis
 | Outil `relais` (simulateur d'appareil en ligne de commande) | ✅ fait |
 | Interface Slint Material 3 (accueil, messages, appels, notifications, appareils, paramètres, appairage, thème clair/sombre) | ✅ fait, vérifiée à l'écran |
 | Application desktop : icône dans la zone de notification, démarrage automatique, notifications système, instance unique | ✅ fait (validation Windows/macOS via CI et sur vos machines) |
-| Application Android (services Kotlin + cœur Rust + UI Slint) | ⏳ phase suivante |
+| Application Android : service permanent, notifications, SMS, appels, exécution des commandes du PC, autorisations, appairage par lien `relais://` | ✅ fait (pont JNI testé sur JVM, APK construit ; à valider sur un vrai téléphone) |
 | Fichiers, contrôle à distance | ⏳ phases 5 et 6 |
 | Publication automatique (release.yml) | ⏳ phase 8 |
 
@@ -70,6 +70,31 @@ Sans `RELAIS_PROFILE`, les données vont dans le dossier standard du système
 (`%APPDATA%\Relais\Relais\data` sous Windows, `~/Library/Application Support/dev.Relais.Relais` sous macOS,
 `~/.local/share/relais` sous Linux).
 
+### 4. L'application Android
+
+Prérequis : SDK Android (avec NDK), JDK 17+, `cargo-ndk` et les cibles Rust Android.
+
+```bash
+rustup target add aarch64-linux-android x86_64-linux-android
+```
+
+```bash
+cargo install cargo-ndk --locked
+```
+
+```bash
+cd apps/android && ./gradlew assembleDebug
+```
+
+L'APK est dans `apps/android/app/build/outputs/apk/debug/app-debug.apk` (la CI le publie aussi en artefact).
+Installation : `adb install -r app-debug.apk`, ou copie du fichier sur le téléphone.
+
+- **Appairage** : collez le lien `relais://pair?…` dans l'application, ou ouvrez-le depuis le téléphone
+  (lien reçu, QR code scanné si l'appareil photo propose de l'ouvrir).
+- **Autorisations** : Paramètres › Autorisations dans l'application. Installée hors Play Store, Android grise
+  l'accès aux notifications : Infos de l'appli › ⋮ › « Autoriser les paramètres restreints ».
+- Le service tourne en arrière-plan (notification permanente « Relais ») et redémarre avec le téléphone.
+
 ## Déploiement du serveur
 
 - **Docker** : voir [`deploy/docker-compose.yml`](deploy/docker-compose.yml) ou [`deploy/Dockerfile`](deploy/Dockerfile).
@@ -93,6 +118,7 @@ apps/
   server          relaisd (serveur + administration)
   cli             relais (simulateur d'appareil)
   desktop         application Windows / macOS / Linux
+  android/        application Android : services Kotlin (app/) + bibliothèque Rust (rust/)
 deploy/           Docker, systemd, exemple de configuration
 docs/PLAN.md      plan du projet
 ```

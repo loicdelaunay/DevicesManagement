@@ -1,0 +1,38 @@
+[package]
+name = "relais-android"
+description = "Bibliothèque native de l'application Android Relais : cœur, pont JNI et interface Slint"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "relais_android"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["ui"]
+# Interface Slint (activité native). Sans elle, la bibliothèque ne contient que
+# le cœur utilisé par le service d'arrière-plan.
+ui = ["dep:relais-ui", "dep:slint"]
+
+[dependencies]
+relais-core.workspace = true
+relais-crypto.workspace = true
+relais-proto.workspace = true
+relais-ui = { workspace = true, optional = true }
+slint = { workspace = true, optional = true, features = ["std", "compat-1-2", "backend-android-activity-06"] }
+tokio.workspace = true
+anyhow.workspace = true
+tracing = { workspace = true, features = ["log"] }
+serde.workspace = true
+serde_json.workspace = true
+jni = "0.22"
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger = "0.15"
+log = "0.4"
+
+[dev-dependencies]
+tempfile.workspace = true

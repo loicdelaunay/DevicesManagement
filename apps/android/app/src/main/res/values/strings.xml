@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:locale="fr">
+    <string name="app_name">Relais</string>
+
+    <string name="channel_service">Connexion au serveur</string>
+    <string name="channel_service_description">Notification permanente indiquant l\'état de la synchronisation.</string>
+    <string name="channel_alerts">Alertes</string>
+
+    <string name="state_connected">Synchronisé avec vos appareils</string>
+    <string name="state_connecting">Connexion au serveur…</string>
+    <string name="state_offline">Hors ligne : nouvelle tentative automatique</string>
+    <string name="state_revoked">Cet appareil a été révoqué</string>
+
+    <string name="ring_title">Votre téléphone est recherché</string>
+    <string name="ring_text">Un de vos appareils a demandé à ce téléphone de sonner.</string>
+
+    <string name="already_paired">Ce téléphone est déjà appairé.</string>
+    <string name="pairing_in_progress">Appairage en cours…</string>
+    <string name="paired_with_code">Appairé ! Code de vérification : %1$s</string>
+    <string name="pairing_failed">Appairage impossible : %1$s</string>
+
+    <string name="perm_listener_title">Accès aux notifications</string>
+    <string name="perm_listener_text">Recopier les notifications de vos applications sur vos ordinateurs.</string>
+    <string name="perm_post_title">Notifications de Relais</string>
+    <string name="perm_post_text">Afficher l\'état de la connexion et les demandes de sonnerie.</string>
+    <string name="perm_sms_title">SMS</string>
+    <string name="perm_sms_text">Lire vos SMS et en envoyer depuis l\'ordinateur.</string>
+    <string name="perm_calls_title">Appels</string>
+    <string name="perm_calls_text">Afficher les appels, décrocher, raccrocher et composer depuis l\'ordinateur.</string>
+    <string name="perm_contacts_title">Contacts</string>
+    <string name="perm_contacts_text">Afficher le nom de vos correspondants.</string>
+    <string name="perm_battery_title">Fonctionnement en arrière-plan</string>
+    <string name="perm_battery_text">Rester connecté écran éteint (désactive l\'optimisation de la batterie pour Relais).</string>
+</resources>

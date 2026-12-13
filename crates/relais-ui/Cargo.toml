@@ -19,5 +19,13 @@ serde.workspace = true
 toml.workspace = true
 chrono.workspace = true
 
+# Un backend est nécessaire pour les images SVG embarquées : winit sur ordinateur,
+# android-activity sur Android.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+slint = { workspace = true, features = ["backend-winit"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+slint = { workspace = true, features = ["backend-android-activity-06"] }
+
 [build-dependencies]
 slint-build.workspace = true

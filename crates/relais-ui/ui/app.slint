@@ -19,14 +19,15 @@ import { PlaceholderView } from "views/placeholder.slint";
 
 export { AppState, AppIcons }
 export {
-    DeviceItem, NotificationItem, ConversationItem, MessageItem, CallItem,
+    DeviceItem, NotificationItem, ConversationItem, MessageItem, CallItem, PermissionItem,
 } from "state.slint";
+export { MaterialWindowAdapter } from "@material";
 
 export component AppWindow inherits MaterialWindow {
     in property <string> default_device_name;
     in-out property <int> page: 0;
     // Mise en page compacte (téléphone) : barre de navigation en bas.
-    property <bool> compact: root.width < 600px;
+    property <bool> compact: root.width < 600px || AppState.mobile;
 
     title: "Relais";
     icon: @image-url("icons/devices.svg");
@@ -60,10 +61,19 @@ export component AppWindow inherits MaterialWindow {
     ];
 
     if !AppState.paired : PairingView {
+        // Zones occupées par la barre d'état, l'encoche et la barre de navigation (mobile).
+        x: root.safe_area_insets.left;
+        y: root.safe_area_insets.top;
+        width: root.width - root.safe_area_insets.left - root.safe_area_insets.right;
+        height: root.height - root.safe_area_insets.top - root.safe_area_insets.bottom;
         default_name: root.default_device_name;
     }
 
     if AppState.paired : VerticalLayout {
+        padding_top: root.safe_area_insets.top;
+        padding_bottom: root.safe_area_insets.bottom;
+        padding_left: root.safe_area_insets.left;
+        padding_right: root.safe_area_insets.right;
         HorizontalLayout {
             vertical_stretch: 1;
             if !root.compact : NavigationRail {
@@ -124,11 +134,12 @@ export component AppWindow inherits MaterialWindow {
                 }
             }
         }
+        // Navigation compacte : Accueil, Messages, Notifications, Appareils, Paramètres.
         if root.compact : NavigationBar {
-            items: [root.nav_items[0], root.nav_items[1], root.nav_items[2], root.nav_items[3], root.nav_items[6]];
-            current_index: root.page == 6 ? 4 : min(root.page, 4);
+            items: [root.nav_items[0], root.nav_items[1], root.nav_items[3], root.nav_items[6], root.nav_items[7]];
+            current_index: root.page == 0 ? 0 : root.page == 1 ? 1 : root.page == 3 ? 2 : root.page == 6 ? 3 : root.page == 7 ? 4 : -1;
             index_changed(i) => {
-                root.page = i == 4 ? 6 : i;
+                root.page = i == 0 ? 0 : i == 1 ? 1 : i == 2 ? 3 : i == 3 ? 6 : 7;
             }
         }
     }
@@ -136,14 +147,14 @@ export component AppWindow inherits MaterialWindow {
     // Appel entrant ou en cours.
     if AppState.paired && AppState.has_ringing_call : IncomingCallBanner {
         x: (root.width - self.width) / 2;
-        y: 16px;
+        y: 16px + root.safe_area_insets.top;
         width: min(520px, root.width - 32px);
     }
 
     // Message éphémère.
     if AppState.toast != "" : Rectangle {
         x: (root.width - self.width) / 2;
-        y: root.height - self.height - (root.compact ? 96px : 24px);
+        y: root.height - self.height - (root.compact ? 96px : 24px) - root.safe_area_insets.bottom;
         width: min(toast_text.preferred_width + 48px, root.width - 32px);
         height: 48px;
         border_radius: 8px;

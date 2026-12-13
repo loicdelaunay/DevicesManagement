@@ -58,7 +58,19 @@ export struct CallItem {
     kind: string,
 }
 
+export struct PermissionItem {
+    id: string,
+    title: string,
+    description: string,
+    granted: bool,
+}
+
 export global AppState {
+    // Interface mobile (téléphone, tablette) : navigation en bas, autorisations.
+    in property <bool> mobile;
+    in property <[PermissionItem]> permissions;
+    in property <int> missing_permissions;
+
     // Appairage et connexion
     in property <bool> paired;
     // "connected", "connecting", "offline", "revoked"
@@ -112,4 +124,5 @@ export global AppState {
     callback set_autostart(enabled: bool);
     callback set_desktop_notifications(enabled: bool);
     callback unpair();
+    callback request_permission(id: string);
 }
