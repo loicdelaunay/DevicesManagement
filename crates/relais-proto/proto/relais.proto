@@ -261,6 +261,18 @@ message Error {
   string message = 2;
 }
 
+// Un appareil appairé demande un lien d'appairage pour en ajouter un autre
+// (affiché en QR code), sans passer par la console du serveur.
+message CreatePairingLink {
+  // Durée de validité en minutes (0 : valeur du serveur ; plafonnée à 60).
+  uint32 ttl_minutes = 1;
+}
+
+message PairingLink {
+  string uri = 1;
+  int64 expires_ms = 2;
+}
+
 // ---------------------------------------------------------------- Trame
 
 message Frame {
@@ -280,5 +292,7 @@ message Frame {
     PairRequest pair_request = 22;
     PairResponse pair_response = 23;
     Error error = 24;
+    CreatePairingLink create_pairing_link = 25;
+    PairingLink pairing_link = 26;
   }
 }

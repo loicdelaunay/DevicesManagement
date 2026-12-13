@@ -89,8 +89,9 @@ cd apps/android && ./gradlew assembleDebug
 L'APK est dans `apps/android/app/build/outputs/apk/debug/app-debug.apk` (la CI le publie aussi en artefact).
 Installation : `adb install -r app-debug.apk`, ou copie du fichier sur le téléphone.
 
-- **Appairage** : collez le lien `relais://pair?…` dans l'application, ou ouvrez-le depuis le téléphone
-  (lien reçu, QR code scanné si l'appareil photo propose de l'ouvrir).
+- **Appairage** : sur un ordinateur déjà appairé, Appareils › « Ajouter » affiche un QR code et un lien
+  (ou `relaisd pair` sur le serveur). Scannez le QR code / ouvrez le lien `relais://pair?…` sur le téléphone,
+  ou collez-le dans l'application.
 - **Autorisations** : Paramètres › Autorisations dans l'application. Installée hors Play Store, Android grise
   l'accès aux notifications : Infos de l'appli › ⋮ › « Autoriser les paramètres restreints ».
 - Le service tourne en arrière-plan (notification permanente « Relais ») et redémarre avec le téléphone.

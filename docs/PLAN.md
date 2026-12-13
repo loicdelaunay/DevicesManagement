@@ -175,6 +175,17 @@ Ce que je peux valider ici (conteneur Linux) : cœur, serveur, tests d'intégrat
 
 ---
 
+## 8 bis. Avancement (13/12/2026)
+
+| Phase | État |
+|---|---|
+| 0 — Fondations | ✅ workspace, CI (fmt, clippy, tests, Windows, macOS, Docker, Android) |
+| 1 — Noyau | ✅ protocole, crypto, stockage, QUIC mTLS, serveur `relaisd`, moteur client, tests de bout en bout |
+| 2 — UI Slint + desktop | ✅ écrans Material 3, zone de notification, démarrage auto, notifications système |
+| 3 — Android de base | ✅ code écrit, APK construit, pont JNI testé sur JVM ; **reste à valider sur un vrai téléphone** |
+| 4 — Messages & appels | ✅ côté protocole/UI/Android (SMS, journal, appels en direct, décrocher/raccrocher/composer) ; MMS à venir |
+| 5 à 9 | ⏳ fichiers, contrôle à distance, serveur comme appareil (déjà métriques + notifications), release, options |
+
 ## 9. CI/CD
 
 ### `ci.yml` (chaque push / PR)

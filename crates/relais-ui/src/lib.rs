@@ -926,6 +926,35 @@ fn register_callbacks(ui: &AppWindow, shared: &Arc<Shared>) {
         });
     }
 
+    // Invitation d'un nouvel appareil.
+    {
+        let weak = ui.as_weak();
+        let shared = shared.clone();
+        state.on_add_device(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let Some(client) = shared.client() else {
+                show_toast(&ui, "Pas encore connecté au serveur.");
+                return;
+            };
+            let weak = weak.clone();
+            shared.runtime.spawn(async move {
+                let result = client.create_pairing_link(10).await;
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = weak.upgrade() else { return };
+                    match result {
+                        Ok(link) => {
+                            let app = ui.global::<AppState>();
+                            app.set_pairing_qr(qr_image(&link).unwrap_or_default());
+                            app.set_pairing_link(link.into());
+                            app.set_pairing_link_visible(true);
+                        }
+                        Err(e) => show_toast(&ui, &format!("Invitation impossible : {e}")),
+                    }
+                });
+            });
+        });
+    }
+
     // Préférences.
     {
         let weak = ui.as_weak();
@@ -992,6 +1021,34 @@ fn register_callbacks(ui: &AppWindow, shared: &Arc<Shared>) {
             ui.global::<AppState>().set_connection("offline".into());
         });
     }
+}
+
+/// QR code (noir sur blanc, marge de 4 modules) en image Slint.
+pub fn qr_image(text: &str) -> Option<slint::Image> {
+    const SCALE: usize = 4;
+    const QUIET: usize = 4;
+    let code = qrcode::QrCode::new(text.as_bytes()).ok()?;
+    let width = code.width();
+    let colors = code.to_colors();
+    let size = (width + 2 * QUIET) * SCALE;
+    let mut buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(size as u32, size as u32);
+    let pixels = buffer.make_mut_slice();
+    for y in 0..size {
+        for x in 0..size {
+            let (mx, my) = (x / SCALE, y / SCALE);
+            let dark = (QUIET..QUIET + width).contains(&mx)
+                && (QUIET..QUIET + width).contains(&my)
+                && colors[(my - QUIET) * width + (mx - QUIET)] == qrcode::Color::Dark;
+            let v = if dark { 0 } else { 255 };
+            pixels[y * size + x] = slint::Rgba8Pixel {
+                r: v,
+                g: v,
+                b: v,
+                a: 255,
+            };
+        }
+    }
+    Some(slint::Image::from_rgba8(buffer))
 }
 
 fn refresh_permissions(ui: &AppWindow, shared: &Arc<Shared>) {
@@ -1064,6 +1121,14 @@ mod tests {
         assert_eq!(initials("Alice Martin"), "AM");
         assert_eq!(initials("+33 6 00"), "36");
         assert_eq!(initials(""), "#");
+    }
+
+    #[test]
+    fn qr_code_is_square_with_quiet_zone() {
+        let image = qr_image("relais://pair?addr=x:1&token=y&fp=z").unwrap();
+        let size = image.size();
+        assert_eq!(size.width, size.height);
+        assert!(size.width >= (21 + 8) * 4);
     }
 
     #[test]

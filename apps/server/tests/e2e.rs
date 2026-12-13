@@ -332,6 +332,32 @@ async fn offline_catch_up_and_restart_from_cache() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn paired_device_can_invite_another() {
+    let f = Fixture::start();
+    let desktop_profile = f.pair("PC", DeviceKind::Desktop).await;
+    let (desktop, mut desktop_rx) = start_client(&desktop_profile);
+    wait_connected(&desktop, &mut desktop_rx).await;
+
+    let link = desktop.create_pairing_link(5).await.unwrap();
+    let mut uri: PairingUri = link.parse().unwrap();
+    uri.addresses = vec![f.server.local_addr.to_string()];
+    let phone = f.profile("tel");
+    pair(&phone, &uri, "Téléphone invité", DeviceKind::Phone, "test")
+        .await
+        .unwrap();
+    let phone_id = phone.load_config().unwrap().device_id;
+    tokio::time::timeout(TIMEOUT, async {
+        while desktop.state().device(&phone_id).is_none() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    desktop.shutdown().await;
+    f.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn pairing_tokens_are_single_use() {
     let f = Fixture::start();
     let uri = f.pairing_uri();

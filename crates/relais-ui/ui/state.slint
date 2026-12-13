@@ -100,6 +100,11 @@ export global AppState {
     in property <int> unread_count;
     in property <int> missed_calls;
 
+    // Invitation d'un nouvel appareil : QR code et lien.
+    in property <image> pairing_qr;
+    in property <string> pairing_link;
+    in-out property <bool> pairing_link_visible;
+
     // Message éphémère (snackbar).
     in-out property <string> toast;
 
@@ -125,4 +130,5 @@ export global AppState {
     callback set_desktop_notifications(enabled: bool);
     callback unpair();
     callback request_permission(id: string);
+    callback add_device();
 }

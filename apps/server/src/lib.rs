@@ -26,8 +26,8 @@ use relais_crypto::{DeviceId, DeviceKey, FleetCa, PairingUri};
 use relais_net::{Connection, Endpoint, FrameWriter, FramedStream, ServerTls, VarInt};
 use relais_proto::{
     Command, CommandAck, CommandResult, DeviceInfo, DeviceKind, DeviceList, DeviceStatus, Event,
-    EventAck, Frame, NotificationPosted, PROTOCOL_VERSION, PairRequest, PairResponse, SyncComplete,
-    Welcome, command, error_code, event, frame, new_id, now_ms,
+    EventAck, Frame, NotificationPosted, PROTOCOL_VERSION, PairRequest, PairResponse, PairingLink,
+    SyncComplete, Welcome, command, error_code, event, frame, new_id, now_ms,
 };
 use relais_store::{DeviceRecord, ServerStore, StoredCommand, TokenCheck};
 use tokio::sync::mpsc;
@@ -700,6 +700,21 @@ impl Shared {
                 } else {
                     self.broadcast_devices();
                 }
+            }
+            Some(frame::Body::CreatePairingLink(request)) => {
+                let minutes = match request.ttl_minutes {
+                    0 => self.ctx.config.pairing_ttl_minutes,
+                    m => m.min(60),
+                };
+                let ttl = Duration::from_secs(u64::from(minutes) * 60);
+                let uri = self.ctx.create_pairing_uri(ttl)?;
+                tracing::info!("lien d'appairage créé à la demande de {device_id}");
+                writer
+                    .send(&Frame::new(frame::Body::PairingLink(PairingLink {
+                        uri: uri.to_string(),
+                        expires_ms: now_ms() + ttl.as_millis() as i64,
+                    })))
+                    .await?;
             }
             Some(frame::Body::RevokeDevice(revoke)) => {
                 if revoke.device_id == self.server_id() {

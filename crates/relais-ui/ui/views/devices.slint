@@ -1,6 +1,6 @@
 import {
     MaterialPalette, MaterialTypography, MaterialText, Icon, ScrollView, OutlinedCard, FilledCard,
-    TextButton, TextField, Dialog,
+    TextButton, TextField, Dialog, TonalButton,
 } from "@material";
 import { AppState, DeviceItem } from "../state.slint";
 import { AppIcons } from "../icons.slint";
@@ -140,6 +140,16 @@ export component DevicesView {
         PageHeader {
             title: "Appareils";
             subtitle: "Téléphones, ordinateurs et serveur de votre flotte";
+            VerticalLayout {
+                alignment: center;
+                TonalButton {
+                    text: "Ajouter";
+                    icon: AppIcons.add;
+                    clicked => {
+                        AppState.add_device();
+                    }
+                }
+            }
         }
         ScrollView {
             VerticalLayout {
@@ -149,6 +159,55 @@ export component DevicesView {
                 padding_right: 24px;
                 padding_bottom: 24px;
                 spacing: 16px;
+                // Invitation : QR code à scanner avec le nouvel appareil.
+                if AppState.pairing_link_visible : FilledCard {
+                    VerticalLayout {
+                        padding: 20px;
+                        spacing: 14px;
+                        MaterialText {
+                            text: "Ajouter un appareil";
+                            style: MaterialTypography.title_large;
+                            color: MaterialPalette.on_surface;
+                        }
+                        MaterialText {
+                            text: "Scannez ce QR code avec le téléphone, ou ouvrez le lien sur l'appareil à ajouter. Valable 10 minutes, pour un seul appareil.";
+                            wrap: word_wrap;
+                            overflow: clip;
+                            style: MaterialTypography.body_medium;
+                            color: MaterialPalette.on_surface_variant;
+                        }
+                        HorizontalLayout {
+                            alignment: center;
+                            Rectangle {
+                                width: 232px;
+                                height: 232px;
+                                border_radius: 12px;
+                                background: white;
+                                Image {
+                                    width: 216px;
+                                    height: 216px;
+                                    source: AppState.pairing_qr;
+                                    image_rendering: pixelated;
+                                }
+                            }
+                        }
+                        TextField {
+                            label: "Lien d'appairage";
+                            text: AppState.pairing_link;
+                            read_only: true;
+                            leading_icon: AppIcons.link;
+                        }
+                        HorizontalLayout {
+                            alignment: end;
+                            TextButton {
+                                text: "Fermer";
+                                clicked => {
+                                    AppState.pairing_link_visible = false;
+                                }
+                            }
+                        }
+                    }
+                }
                 for d in AppState.devices : DeviceCard {
                     device: d;
                 }
@@ -162,7 +221,7 @@ export component DevicesView {
                             colorize: MaterialPalette.primary;
                         }
                         MaterialText {
-                            text: "Pour ajouter un appareil, lancez « relaisd pair » sur le serveur puis scannez le QR code (téléphone) ou collez le lien (ordinateur).";
+                            text: "Pour ajouter un appareil : bouton « Ajouter » ci-dessus (ou « relaisd pair » sur le serveur), puis scannez le QR code avec le téléphone ou collez le lien sur l'ordinateur.";
                             wrap: word_wrap;
                             overflow: clip;
                             horizontal_stretch: 1;

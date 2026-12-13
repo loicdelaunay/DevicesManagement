@@ -4822,6 +4822,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "qrcode",
  "relais-core",
  "relais-crypto",
  "relais-proto",

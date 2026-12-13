@@ -17,8 +17,8 @@ use anyhow::{Context, Result, anyhow, bail};
 use prost::Message;
 use relais_net::{ClientConnection, ClientTls, FrameWriter, FramedStream};
 use relais_proto::{
-    Command, CommandResult, DeviceStatus, Event, Frame, Hello, PROTOCOL_VERSION, RenameDevice,
-    RevokeDevice, command, error_code, event, frame, new_id, now_ms,
+    Command, CommandResult, CreatePairingLink, DeviceStatus, Event, Frame, Hello, PROTOCOL_VERSION,
+    RenameDevice, RevokeDevice, command, error_code, event, frame, new_id, now_ms,
 };
 use relais_store::ClientStore;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -80,6 +80,7 @@ enum Request {
     Status,
     Result(CommandResult),
     Admin(Frame, oneshot::Sender<Result<()>>),
+    PairingLink(u32, oneshot::Sender<Result<String>>),
     Wake,
     Shutdown,
 }
@@ -315,6 +316,18 @@ impl Client {
         .await
     }
 
+    /// Demande au serveur un lien d'appairage pour ajouter un appareil (connexion requise).
+    pub async fn create_pairing_link(&self, ttl_minutes: u32) -> Result<String> {
+        let (tx, rx) = oneshot::channel();
+        self.requests
+            .send(Request::PairingLink(ttl_minutes, tx))
+            .map_err(|_| anyhow!("client arrêté"))?;
+        tokio::time::timeout(Duration::from_secs(15), rx)
+            .await
+            .map_err(|_| anyhow!("le serveur n'a pas répondu"))?
+            .map_err(|_| anyhow!("connexion interrompue"))?
+    }
+
     async fn admin(&self, frame: Frame) -> Result<()> {
         let (tx, rx) = oneshot::channel();
         self.requests
@@ -376,6 +389,9 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Request>) {
                         Request::Admin(_, reply) => {
                             let _ = reply.send(Err(anyhow!("appareil révoqué")));
                         }
+                        Request::PairingLink(_, reply) => {
+                            let _ = reply.send(Err(anyhow!("appareil révoqué")));
+                        }
                         _ => {}
                     }
                 }
@@ -400,6 +416,9 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Request>) {
                     None | Some(Request::Shutdown) => return,
                     Some(Request::Wake) => break,
                     Some(Request::Admin(_, reply)) => {
+                        let _ = reply.send(Err(anyhow!("hors ligne")));
+                    }
+                    Some(Request::PairingLink(_, reply)) => {
                         let _ = reply.send(Err(anyhow!("hors ligne")));
                     }
                     // Boîte d'envoi et état sont persistants : envoyés à la reconnexion.
@@ -467,6 +486,7 @@ async fn session(
         inner: inner.clone(),
         synced: false,
         sent: HashSet::new(),
+        pending_link: None,
     };
     let end = loop {
         tokio::select! {
@@ -498,6 +518,15 @@ async fn session(
                 Some(Request::Admin(frame, reply)) => {
                     let _ = reply.send(writer.send(&frame).await);
                 }
+                Some(Request::PairingLink(ttl_minutes, reply)) => {
+                    let frame = Frame::new(frame::Body::CreatePairingLink(CreatePairingLink { ttl_minutes }));
+                    match writer.send(&frame).await {
+                        Ok(()) => ctx.pending_link = Some(reply),
+                        Err(e) => {
+                            let _ = reply.send(Err(e));
+                        }
+                    }
+                }
                 Some(Request::Wake) => {}
             }
         }
@@ -511,6 +540,8 @@ struct Session {
     synced: bool,
     /// Entrées de la boîte d'envoi déjà envoyées pendant cette session.
     sent: HashSet<String>,
+    /// Demande de lien d'appairage en attente de réponse.
+    pending_link: Option<oneshot::Sender<Result<String>>>,
 }
 
 impl Session {
@@ -615,6 +646,11 @@ impl Session {
             }
             Some(frame::Body::CommandResult(result)) => {
                 inner.emit(ClientEvent::CommandResult(result));
+            }
+            Some(frame::Body::PairingLink(link)) => {
+                if let Some(reply) = self.pending_link.take() {
+                    let _ = reply.send(Ok(link.uri));
+                }
             }
             Some(frame::Body::Devices(list)) => {
                 lock(&inner.state).devices = list.devices;
