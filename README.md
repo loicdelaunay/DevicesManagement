@@ -121,6 +121,38 @@ Installation : `adb install -r app-debug.apk`, ou copie du fichier sur le télé
 
 Commandes d'administration : `relaisd devices`, `relaisd rename <id> <nom>`, `relaisd revoke <id>`, `relaisd status`.
 
+## Publication des versions (CI/CD)
+
+Chaque commit poussé sur **`main`** publie automatiquement une version GitHub (onglet *Releases*) :
+installateur et version portable Windows, `.dmg` macOS universel, APK Android, serveur Linux
+(archives x86_64/arm64, paquets `.deb`) et image Docker `ghcr.io/loicdelaunay/relais-server`.
+
+- **Version** : calculée depuis le dernier tag (`feat:` → mineure, `fix:` et autres → correctif,
+  `!`/`BREAKING CHANGE` → majeure) ; forcée avec une ligne `Version: 1.0.0` dans le message du commit.
+- **Plateformes** : toutes par défaut ; une ligne `Release: windows, android` limite la publication.
+  Mots-clés : `windows`, `macos`, `android`, `server` (ou `linux`), `all`.
+- **`[skip release]`** dans le message : aucune publication pour ce commit.
+- Relance manuelle : onglet *Actions* › *Release* › *Run workflow*.
+
+Secrets GitHub facultatifs (*Settings › Secrets and variables › Actions*) :
+
+| Secret | Effet |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | APK signé avec **votre** clé. Sans elle, chaque version est signée par une clé temporaire différente : il faut désinstaller l'application avant de mettre à jour. |
+| `APPLE_CERTIFICATE_P12_BASE64`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` | `.app` signé Developer ID et notarisé (sinon : clic droit › Ouvrir au premier lancement). |
+
+Créer la clé Android (à conserver précieusement : elle signe toutes les futures versions) :
+
+```bash
+keytool -genkeypair -v -keystore relais-release.jks -alias relais -keyalg RSA -keysize 4096 -validity 10000
+```
+
+```bash
+base64 -w0 relais-release.jks
+```
+
+Le résultat de la seconde commande va dans `ANDROID_KEYSTORE_BASE64`.
+
 ## Organisation du code
 
 ```

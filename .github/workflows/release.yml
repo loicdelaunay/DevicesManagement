@@ -1,0 +1,283 @@
+# Publication automatique d'une version à chaque commit sur main.
+#
+# - Version : calculée depuis le dernier tag (commits conventionnels), ou ligne « Version: 1.2.3 »
+#   dans le message du commit.
+# - Plateformes : toutes par défaut, ou ligne « Release: windows, macos, android, server ».
+#   « [skip release] » dans le message : aucune publication.
+# - Déclenchement manuel possible (onglet Actions) avec plateformes et version.
+#
+# Secrets facultatifs (signature) :
+#   Android : ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+#   macOS   : APPLE_CERTIFICATE_P12_BASE64, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY,
+#             APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: "Plateformes (windows, macos, android, server, all)"
+        default: all
+      version:
+        description: "Version (vide : automatique)"
+        required: false
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  plan:
+    name: Préparation (version, plateformes)
+    runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.plan.outputs.skip }}
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      previous_tag: ${{ steps.plan.outputs.previous_tag }}
+      version_code: ${{ steps.plan.outputs.version_code }}
+      windows: ${{ steps.plan.outputs.windows }}
+      macos: ${{ steps.plan.outputs.macos }}
+      android: ${{ steps.plan.outputs.android }}
+      server: ${{ steps.plan.outputs.server }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          INPUT_PLATFORMS: ${{ github.event.inputs.platforms }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: ./deploy/release-plan.sh
+      - name: Résumé
+        run: |
+          {
+            echo "### Relais ${{ steps.plan.outputs.tag }}"
+            echo "Windows : ${{ steps.plan.outputs.windows }} · macOS : ${{ steps.plan.outputs.macos }} · Android : ${{ steps.plan.outputs.android }} · Serveur : ${{ steps.plan.outputs.server }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  windows:
+    name: Windows (installateur + portable)
+    needs: plan
+    if: needs.plan.outputs.windows == 'true'
+    runs-on: windows-latest
+    env:
+      RELAIS_VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-windows
+      - name: Compilation
+        run: cargo build --release --locked -p relais-desktop
+      - name: Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Installateur et archive portable
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $iscc = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Inno Setup*\ISCC.exe", "$env:ProgramFiles\Inno Setup*\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $iscc) { throw "ISCC.exe introuvable" }
+          & $iscc.FullName "/DAppVersion=$env:RELAIS_VERSION" deploy\windows\relais.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path target\release\relais-desktop.exe, LICENSE-MIT, LICENSE-APACHE `
+            -DestinationPath "dist\Relais-$env:RELAIS_VERSION-windows-x64-portable.zip"
+          Get-ChildItem dist
+      - uses: actions/upload-artifact@v5
+        with:
+          name: relais-windows
+          path: dist/*
+          if-no-files-found: error
+
+  macos:
+    name: macOS (universel)
+    needs: plan
+    if: needs.plan.outputs.macos == 'true'
+    runs-on: macos-latest
+    env:
+      RELAIS_VERSION: ${{ needs.plan.outputs.version }}
+      HAS_APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-macos
+      - name: Certificat Developer ID (si configuré)
+        env:
+          P12: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        if: env.HAS_APPLE_CERT == 'true'
+        run: |
+          keychain="$RUNNER_TEMP/relais.keychain-db"
+          security create-keychain -p relais "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p relais "$keychain"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k relais "$keychain"
+          # shellcheck disable=SC2046 # découpage voulu : liste des trousseaux existants
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+      - name: Relais.app et .dmg
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: ./deploy/macos/build-app.sh
+      - uses: actions/upload-artifact@v5
+        with:
+          name: relais-macos
+          path: dist/*.dmg
+          if-no-files-found: error
+
+  android:
+    name: Android (APK)
+    needs: plan
+    if: needs.plan.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    env:
+      RELAIS_VERSION: ${{ needs.plan.outputs.version }}
+      HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-36 build-tools;36.0.0 ndk;30.0.16248370"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android, x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-android
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Clé de signature (si configurée)
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        if: env.HAS_KEYSTORE == 'true'
+        run: |
+          echo "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/relais.jks"
+          echo "RELAIS_KEYSTORE_FILE=$RUNNER_TEMP/relais.jks" >> "$GITHUB_ENV"
+      - name: APK de release
+        working-directory: apps/android
+        env:
+          RELAIS_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          RELAIS_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          RELAIS_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew assembleRelease --console=plain \
+            -Prelais.versionName="$RELAIS_VERSION" \
+            -Prelais.versionCode="${{ needs.plan.outputs.version_code }}"
+          mkdir -p ../../dist
+          cp app/build/outputs/apk/release/app-release.apk "../../dist/Relais-$RELAIS_VERSION-android.apk"
+      - uses: actions/upload-artifact@v5
+        with:
+          name: relais-android
+          path: dist/*.apk
+          if-no-files-found: error
+
+  server:
+    name: Serveur Linux (binaires, .deb, Docker)
+    needs: plan
+    if: needs.plan.outputs.server == 'true'
+    runs-on: ubuntu-latest
+    env:
+      RELAIS_VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl, aarch64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-server
+      - uses: mlugg/setup-zig@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild,cargo-deb
+      - name: Binaires statiques, archives et paquets .deb
+        run: ./deploy/package-server.sh
+      - name: Contexte de l'image Docker
+        run: |
+          mkdir -p docker-ctx/amd64 docker-ctx/arm64 docker-ctx/data
+          cp target/x86_64-unknown-linux-musl/release/relaisd docker-ctx/amd64/
+          cp target/aarch64-unknown-linux-musl/release/relaisd docker-ctx/arm64/
+          echo "IMAGE=ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')/relais-server" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Image multi-architecture (amd64, arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: docker-ctx
+          file: deploy/Dockerfile.release
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:${{ needs.plan.outputs.version }}
+            ${{ env.IMAGE }}:latest
+          labels: |
+            org.opencontainers.image.title=Relais server
+            org.opencontainers.image.version=${{ needs.plan.outputs.version }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.licenses=MIT OR Apache-2.0
+      - uses: actions/upload-artifact@v5
+        with:
+          name: relais-server
+          path: |
+            dist/*.tar.gz
+            dist/*.deb
+          if-no-files-found: error
+
+  publish:
+    name: Publication de la release
+    needs: [plan, windows, macos, android, server]
+    if: >-
+      always() && needs.plan.outputs.skip != 'true' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v5
+        with:
+          pattern: relais-*
+          path: dist
+          merge-multiple: true
+      - name: Sommes de contrôle et notes
+        run: |
+          ls -la dist
+          (cd dist && sha256sum -- * > SHA256SUMS)
+          ./deploy/release-notes.sh "${{ needs.plan.outputs.tag }}" "${{ needs.plan.outputs.previous_tag }}" > notes.md
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.plan.outputs.tag }}
+          name: Relais ${{ needs.plan.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          body_path: notes.md
+          files: dist/*
+          make_latest: true
+          fail_on_unmatched_files: true

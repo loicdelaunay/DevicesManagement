@@ -185,7 +185,8 @@ Ce que je peux valider ici (conteneur Linux) : cœur, serveur, tests d'intégrat
 | 3 — Android de base | ✅ code écrit, APK construit, pont JNI testé sur JVM ; **reste à valider sur un vrai téléphone** |
 | 4 — Messages & appels | ✅ côté protocole/UI/Android (SMS, journal, appels en direct, décrocher/raccrocher/composer) ; MMS à venir |
 | 7 — Packaging serveur | ✅ binaires statiques musl x86_64/arm64, archives avec `install.sh`, paquets `.deb`, Docker, systemd |
-| 5, 6, 8, 9 | ⏳ fichiers, contrôle à distance, release automatique, options |
+| 8 — Release automatique | ✅ `release.yml` : à chaque commit sur `main`, version calculée, toutes les plateformes publiées (GitHub Release + GHCR) |
+| 5, 6, 9 | ⏳ fichiers, contrôle à distance, options |
 
 ## 9. CI/CD
 
