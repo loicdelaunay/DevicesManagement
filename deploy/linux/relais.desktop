@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Relais
+GenericName=Synchronisation du téléphone
+Comment=Notifications, messages, appels et fichiers de votre téléphone sur l'ordinateur
+Exec=relais-desktop
+Icon=relais
+Terminal=false
+Categories=Network;Utility;
+Keywords=téléphone;sms;notifications;appels;android;phone;
+StartupNotify=true

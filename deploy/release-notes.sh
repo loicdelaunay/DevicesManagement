@@ -37,6 +37,8 @@ cat <<MD
 | Windows (installateur) | \`Relais-${tag#v}-windows-x64-setup.exe\` |
 | Windows (portable) | \`Relais-${tag#v}-windows-x64-portable.zip\` |
 | macOS (Apple Silicon et Intel) | \`Relais-${tag#v}-macos-universal.dmg\` |
+| Linux (archive, sans droits admin) | \`Relais-${tag#v}-linux-x86_64.tar.gz\` |
+| Linux (Debian/Ubuntu) | \`Relais-${tag#v}-linux-x86_64.deb\` |
 | Android | \`Relais-${tag#v}-android.apk\` |
 | Serveur Linux x86_64 / arm64 | \`relaisd-${tag#v}-linux-x86_64.tar.gz\`, \`relaisd-${tag#v}-linux-aarch64.tar.gz\` |
 | Serveur Debian/Ubuntu | \`relais-server_${tag#v}-1_amd64.deb\`, \`relais-server_${tag#v}-1_arm64.deb\` |
@@ -48,7 +50,8 @@ Seules les plateformes demandées pour cette version sont présentes. Sommes de 
 
 - **Serveur** : \`tar xzf relaisd-*-linux-x86_64.tar.gz && cd relaisd-* && sudo ./install.sh --public-address votre.domaine.fr:4433\`
   puis \`sudo -u relais relaisd pair\` (ou bouton « Ajouter » d'un ordinateur déjà appairé).
-- **Ordinateur** : installez puis collez le lien d'appairage dans l'écran d'accueil.
+- **Ordinateur** : installez puis collez le lien d'appairage dans l'écran d'accueil
+  (Linux : \`tar xzf Relais-*-linux-x86_64.tar.gz && cd Relais-* && ./install.sh\`, ou le paquet .deb).
 - **Android** : installez l'APK (sources inconnues autorisées), appairez avec le QR code, puis accordez les
   autorisations dans Paramètres (et « Autoriser les paramètres restreints » si l'accès aux notifications est grisé).
 

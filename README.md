@@ -6,9 +6,10 @@ Synchronisation **téléphone ↔ ordinateurs ↔ serveur**, libre et auto-hébe
 notifications, SMS, appels, fichiers et prise de contrôle du téléphone depuis un PC.
 
 - **Rust** de bout en bout : protocole, chiffrement, synchronisation, serveur, interface.
-- Interface **Slint** avec les **Material 3 Components** officiels, partagée par Windows, macOS et Android.
+- Interface **Slint** avec les **Material 3 Components** officiels, partagée par Windows, macOS, Linux et Android.
 - **Serveur on-premise** (Linux) : point de rendez-vous, historique, appairage. Il apparaît lui-même comme un appareil.
-- Applications qui **tournent en arrière-plan** sur tous les appareils.
+- Applications qui **tournent en arrière-plan** sur tous les appareils, sans consommer au repos
+  (voir [Consommation au repos](#consommation-au-repos)).
 
 > Le plan complet (architecture, phases, CI/CD, contraintes Android) est dans [`docs/PLAN.md`](docs/PLAN.md).
 
@@ -24,8 +25,13 @@ notifications, SMS, appels, fichiers et prise de contrôle du téléphone depuis
 | Interface Slint Material 3 (accueil, messages, appels, notifications, appareils, paramètres, appairage, thème clair/sombre) | ✅ fait, vérifiée à l'écran |
 | Application desktop : icône dans la zone de notification, démarrage automatique, notifications système, instance unique | ✅ fait (validation Windows/macOS via CI et sur vos machines) |
 | Application Android : service permanent, notifications, SMS, appels, exécution des commandes du PC, autorisations, appairage par lien `relais://` | ✅ fait (pont JNI testé sur JVM, APK construit ; à valider sur un vrai téléphone) |
-| Fichiers, contrôle à distance | ⏳ phases 5 et 6 |
-| Publication automatique (release.yml) | ⏳ phase 8 |
+| Notifications partagées : choix des applications sur le téléphone, interrupteur général, tout activer / tout désactiver, tuile des réglages rapides, bouton pause | ✅ fait (écran vérifié en aperçu ; Android à valider sur téléphone) |
+| Fichiers : parcourir, télécharger et envoyer entre appareils (téléphone, PC, serveur), « Partager » → Relais sur Android | ✅ fait, testé de bout en bout (PC et serveur) ; Android à valider sur téléphone |
+| Contrôle à distance : écran du téléphone sur le PC, gestes, touches Retour/Accueil/Récents, saisie de texte | ✅ fait, testé de bout en bout avec un téléphone simulé ; Android à valider sur téléphone |
+| Presse-papiers partagé (ordinateurs automatiquement, téléphone par bouton ou « Partager ») | ✅ fait |
+| Application Linux (archive et .deb) | ✅ fait |
+| Publication automatique (release.yml) | ✅ fait (v0.1.0 publiée) |
+| Audio des appels sur le PC (Bluetooth HFP), mode ADB, chiffrement de bout en bout | ⏳ hors V1 (voir le plan) |
 
 ## Démarrage rapide (développement)
 
@@ -98,6 +104,42 @@ Installation : `adb install -r app-debug.apk`, ou copie du fichier sur le télé
   l'accès aux notifications : Infos de l'appli › ⋮ › « Autoriser les paramètres restreints ».
 - Le service tourne en arrière-plan (notification permanente « Relais ») et redémarre avec le téléphone.
 
+## Utilisation
+
+- **Notifications partagées** (téléphone) : Paramètres › « Notifications partagées » › choisir les applications.
+  Interrupteur général et boutons « Tout activer » / « Tout désactiver » en haut de la liste. Pause rapide :
+  bouton « Mettre en pause » de la notification Relais, ou tuile « Notifications partagées » des réglages
+  rapides (à ajouter en éditant les tuiles). Les applications installées plus tard suivent le dernier choix
+  « tout activer / tout désactiver ».
+- **Fichiers** : page Fichiers d'un ordinateur ou du téléphone : choisir l'appareil, parcourir, cliquer pour
+  télécharger (dans Téléchargements/Relais), « Envoyer un fichier » (ordinateurs). Dossier partagé :
+  `~/Relais` sur les ordinateurs, `data-dir/files` sur le serveur, stockage du téléphone avec l'autorisation
+  « Fichiers du téléphone ». Sur Android, « Partager » › Relais envoie fichiers ou texte à un ordinateur.
+- **Contrôle à distance** : page Contrôle d'un ordinateur › Démarrer. Le téléphone demande votre accord à
+  chaque session (notification ou fenêtre), puis Android demande l'accord de capture. Les gestes passent par le
+  service d'accessibilité « Relais – contrôle à distance » (Paramètres › Autorisations). Clic : appui ;
+  glisser : balayage ; maintenir : appui long ; molette : défilement ; boutons Retour, Accueil, Récents.
+- **Presse-papiers** : Paramètres › Presse-papiers. Ordinateurs : copie automatique entre eux (et vers le
+  téléphone). Téléphone : bouton « Envoyer » (Android ne laisse lire le presse-papiers qu'à l'application
+  au premier plan).
+
+## Consommation au repos
+
+Rien ne tourne en boucle : tout réagit aux événements (notification, SMS, appel, action de l'utilisateur).
+
+- **Réseau** : seuls les clients envoient un paquet de maintien de connexion (environ 50 octets) :
+  toutes les 20 s pour un ordinateur, toutes les 45 s pour un téléphone éveillé. Le serveur n'en envoie
+  pas et ne diffuse ses mesures (processeur, mémoire, disque) que lorsqu'elles changent nettement.
+  En veille profonde, le téléphone n'envoie rien ; ce qui lui est destiné attend sur le serveur et lui
+  est remis à son réveil.
+- **Interface** : aucun redessin sans changement réel, aucune minuterie périodique. Fenêtre masquée
+  (icône de notification) : aucun rendu.
+- **Android** : état du téléphone envoyé seulement s'il change (5 points de batterie, charge, réseau,
+  stockage), sans écouter les variations continues de la batterie ; service d'accessibilité inactif hors
+  d'une session de contrôle acceptée.
+- Mesuré sous Linux avec l'application de bureau affichée et connectée : environ 0,4 réveil par seconde
+  (uniquement le maintien de connexion) et 10 ms de processeur par minute.
+
 ## Déploiement du serveur
 
 - **Binaire autonome (recommandé, sans Docker)** : archives `relaisd-<version>-linux-x86_64.tar.gz` et
@@ -126,13 +168,14 @@ Commandes d'administration : `relaisd devices`, `relaisd rename <id> <nom>`, `re
 ## Publication des versions (CI/CD)
 
 Chaque commit poussé sur **`main`** publie automatiquement une version GitHub (onglet *Releases*) :
-installateur et version portable Windows, `.dmg` macOS universel, APK Android, serveur Linux
-(archives x86_64/arm64, paquets `.deb`) et image Docker `ghcr.io/loicdelaunay/relais-server`.
+installateur et version portable Windows, `.dmg` macOS universel, application Linux (archive et `.deb`),
+APK Android, serveur Linux (archives x86_64/arm64, paquets `.deb`) et image Docker
+`ghcr.io/loicdelaunay/relais-server`.
 
 - **Version** : calculée depuis le dernier tag (`feat:` → mineure, `fix:` et autres → correctif,
   `!`/`BREAKING CHANGE` → majeure) ; forcée avec une ligne `Version: 1.0.0` dans le message du commit.
 - **Plateformes** : toutes par défaut ; une ligne `Release: windows, android` limite la publication.
-  Mots-clés : `windows`, `macos`, `android`, `server` (ou `linux`), `all`.
+  Mots-clés : `windows`, `macos`, `linux` (application de bureau), `android`, `server` (ou `serveur`), `all`.
 - **`[skip release]`** dans le titre du commit : aucune publication.
 - Relance manuelle : onglet *Actions* › *Release* › *Run workflow*.
 

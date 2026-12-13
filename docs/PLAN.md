@@ -175,7 +175,7 @@ Ce que je peux valider ici (conteneur Linux) : cœur, serveur, tests d'intégrat
 
 ---
 
-## 8 bis. Avancement (13/12/2026)
+## 8 bis. Avancement (13/12/2026, mis à jour)
 
 | Phase | État |
 |---|---|
@@ -186,7 +186,11 @@ Ce que je peux valider ici (conteneur Linux) : cœur, serveur, tests d'intégrat
 | 4 — Messages & appels | ✅ côté protocole/UI/Android (SMS, journal, appels en direct, décrocher/raccrocher/composer) ; MMS à venir |
 | 7 — Packaging serveur | ✅ binaires statiques musl x86_64/arm64, archives avec `install.sh`, paquets `.deb`, Docker, systemd |
 | 8 — Release automatique | ✅ `release.yml` : à chaque commit sur `main`, version calculée, toutes les plateformes publiées (GitHub Release + GHCR) |
-| 5, 6, 9 | ⏳ fichiers, contrôle à distance, options |
+| 5 — Fichiers | ✅ navigation et transferts entre tous les appareils (tunnels QUIC relayés par le serveur, dossier de fichiers du serveur), « Partager » → Relais sur Android. Pas encore : reprise d'un transfert coupé, glisser-déposer, miniatures de la galerie, sauvegarde automatique des photos |
+| 6 — Contrôle à distance | ✅ écran du téléphone en JPEG successifs (15 i/s, 720 px), gestes, touches système et saisie par le service d'accessibilité, accord explicite à chaque session. Écart avec le plan : pas encore d'encodage matériel H.264 (MediaCodec) |
+| Notifications partagées | ✅ choix par application, interrupteur général, tout activer / tout désactiver, tuile des réglages rapides, pause depuis la notification |
+| Consommation au repos | ✅ audit et corrections : plus de diffusion périodique du serveur, keep-alive uniquement côté client (20 s / 45 s téléphone), aucune minuterie ni redessin d'interface au repos |
+| 9 — Options | ✅ presse-papiers, application Linux. ⏳ hors V1 : audio des appels (HFP), mode ADB, chiffrement de bout en bout |
 
 ## 9. CI/CD
 
@@ -203,7 +207,7 @@ Quand tu me dis par exemple **« commit windows android »**, je fais un commit 
 Release: windows, android
 ```
 
-Mots-clés : `windows`, `macos`, `android`, `server`, `all` (plus tard `linux`). Version facultative : `Version: 1.4.0`, sinon calcul automatique depuis les commits conventionnels (`feat` → mineure, `fix` → correctif, `BREAKING CHANGE` → majeure) avec `git-cliff`.
+Mots-clés : `windows`, `macos`, `linux` (application de bureau), `android`, `server` (ou `serveur`), `all`. Version facultative : `Version: 1.4.0`, sinon calcul automatique depuis les commits conventionnels (`feat` → mineure, `fix` → correctif, `BREAKING CHANGE` → majeure) avec `git-cliff`.
 
 Étapes :
 1. **plan** : lit la ligne `Release:`, calcule la version, prépare la matrice des seules plateformes demandées.

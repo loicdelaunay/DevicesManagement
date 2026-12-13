@@ -32,7 +32,8 @@ want() {
     for p in $platforms; do
         case "$p" in
             all|tout|toutes) return 0 ;;
-            linux|linux-server|serveur) [ "$1" = server ] && return 0 ;;
+            server|serveur|linux-server) [ "$1" = server ] && return 0 ;;
+            linux|linux-desktop|desktop-linux) [ "$1" = linux ] && return 0 ;;
             mac|macos|osx) [ "$1" = macos ] && return 0 ;;
             win|windows) [ "$1" = windows ] && return 0 ;;
             "$1") return 0 ;;
@@ -81,6 +82,6 @@ out version "$version"
 out tag "v$version"
 out previous_tag "$last_tag"
 out version_code "$((major * 1000000 + minor * 1000 + patch))"
-for p in windows macos android server; do
+for p in windows macos linux android server; do
     if [ "$skip" = false ] && want "$p"; then out "$p" true; else out "$p" false; fi
 done

@@ -11,6 +11,7 @@ Produit :
   apps/android/app/src/main/res/drawable/ic_*  icône adaptative, monochrome, notification
 et, si `resvg` et ImageMagick (`convert`) sont installés :
   apps/desktop/assets/icon.png (1024 px), icon.ico (16 à 256 px), icon.svg
+  assets/icon/relais-256.png (icône des menus Linux)
 
 Usage : python3 assets/icon/generate.py
 """
@@ -299,6 +300,7 @@ def raster() -> None:
         return
     DESKTOP.mkdir(parents=True, exist_ok=True)
     render(OUT / "relais.svg", 1024, DESKTOP / "icon.png")
+    render(OUT / "relais.svg", 256, OUT / "relais-256.png")
     with tempfile.TemporaryDirectory() as tmp:
         layers = []
         for size in (16, 24, 32, 48, 64, 128, 256):

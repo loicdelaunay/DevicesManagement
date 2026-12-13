@@ -26,9 +26,11 @@ export component PairingView {
                     spacing: 18px;
                     HorizontalLayout {
                         alignment: start;
-                        InitialsAvatar {
+                        Image {
                             width: 64px;
-                            icon: AppIcons.devices;
+                            height: 64px;
+                            source: @image-url("../app-icon.svg");
+                            accessible-role: none;
                         }
                     }
                     MaterialText {

@@ -46,6 +46,22 @@ slint-build.workspace = true
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
 
+# Paquet Debian/Ubuntu (deploy/linux/package-desktop.sh).
+[package.metadata.deb]
+name = "relais"
+maintainer = "Relais contributors"
+section = "net"
+priority = "optional"
+extended-description = "Notifications, SMS, appels, fichiers et contrôle à distance de votre téléphone sur l'ordinateur, via votre serveur Relais."
+# OpenGL et clavier sont chargés à l'exécution (non détectés automatiquement).
+depends = "$auto, libegl1, libxkbcommon0"
+assets = [
+    ["target/release/relais-desktop", "usr/bin/", "755"],
+    ["../../deploy/linux/relais.desktop", "usr/share/applications/", "644"],
+    ["../../assets/icon/relais.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["../../assets/icon/relais-256.png", "usr/share/icons/hicolor/256x256/apps/relais.png", "644"],
+]
+
 [package.metadata.bundle]
 name = "Relais"
 identifier = "dev.relais.desktop"
