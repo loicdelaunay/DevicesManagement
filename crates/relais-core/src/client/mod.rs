@@ -558,6 +558,13 @@ async fn session(
         }
     });
 
+    let teardown = SessionTeardown {
+        inner: inner.clone(),
+        connection: conn.connection.clone(),
+        endpoint: conn.endpoint.clone(),
+        tasks: vec![reader_task, tunnel_acceptor],
+    };
+
     let mut ctx = Session {
         inner: inner.clone(),
         synced: false,
@@ -607,10 +614,37 @@ async fn session(
             }
         }
     };
-    reader_task.abort();
-    tunnel_acceptor.abort();
-    *lock(&inner.link) = None;
+    drop(teardown);
     Ok(end)
+}
+
+/// Fin de session, quelle qu'en soit la cause (y compris l'abandon de la session
+/// lors d'un arrêt) : tâches arrêtées, connexion fermée. Sans cela, une connexion
+/// abandonnée resterait ouverte (maintien de connexion compris) et continuerait
+/// de servir des fichiers après l'arrêt du client.
+struct SessionTeardown {
+    inner: Arc<Inner>,
+    connection: relais_net::Connection,
+    endpoint: relais_net::Endpoint,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+}
+
+impl Drop for SessionTeardown {
+    fn drop(&mut self) {
+        for task in &self.tasks {
+            task.abort();
+        }
+        *lock(&self.inner.link) = None;
+        self.connection.close(0u32.into(), b"au revoir");
+        // Laisse partir l'annonce de fermeture au serveur (1 s au plus), qui sait
+        // alors tout de suite que l'appareil est hors ligne.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let endpoint = self.endpoint.clone();
+            runtime.spawn(async move {
+                let _ = tokio::time::timeout(Duration::from_secs(1), endpoint.wait_idle()).await;
+            });
+        }
+    }
 }
 
 struct Session {

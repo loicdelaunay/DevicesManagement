@@ -710,19 +710,46 @@ impl Shared {
             return Ok(());
         }
 
-        let Some(target) = self.hub.connection(&open.target) else {
+        // Cible absente, ou connexion en train de se fermer (arrêt, perte de réseau).
+        let Some(target) = self
+            .hub
+            .connection(&open.target)
+            .filter(|c| c.close_reason().is_none())
+        else {
             return fail(&mut send, &open.kind, "appareil cible hors ligne").await;
         };
-        let (mut t_send, mut t_recv) = target.open_bi().await?;
-        write_message(&mut t_send, &open).await?;
+        let opened = async {
+            let (mut t_send, t_recv) = target.open_bi().await?;
+            write_message(&mut t_send, &open).await?;
+            anyhow::Ok((t_send, t_recv))
+        }
+        .await;
+        let Ok((mut t_send, mut t_recv)) = opened else {
+            return fail(&mut send, &open.kind, "appareil cible hors ligne").await;
+        };
         // Relais transparent dans les deux sens.
         let up = async {
             let _ = tokio::io::copy(&mut recv, &mut t_send).await;
             let _ = t_send.finish();
         };
         let down = async {
-            let _ = tokio::io::copy(&mut t_recv, &mut send).await;
-            let _ = send.finish();
+            // Si la cible se déconnecte avant toute réponse, le demandeur reçoit
+            // « hors ligne » plutôt qu'un tunnel fermé sans explication.
+            let mut first = vec![0u8; 16 * 1024];
+            match t_recv.read(&mut first).await {
+                Ok(Some(n)) => {
+                    if send.write_all(&first[..n]).await.is_ok() {
+                        let _ = tokio::io::copy(&mut t_recv, &mut send).await;
+                    }
+                    let _ = send.finish();
+                }
+                Err(_) if target.close_reason().is_some() => {
+                    let _ = fail(&mut send, &open.kind, "appareil cible hors ligne").await;
+                }
+                _ => {
+                    let _ = send.finish();
+                }
+            }
         };
         tokio::join!(up, down);
         Ok(())
