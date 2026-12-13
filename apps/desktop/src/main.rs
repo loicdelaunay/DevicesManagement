@@ -138,6 +138,13 @@ fn main() -> Result<()> {
     {
         ui.set_page(page);
     }
+    // Taille de fenêtre imposée (ex. « 412x892 » pour prévisualiser la mise en page téléphone).
+    if let Some((w, h)) = std::env::var("RELAIS_UI_SIZE").ok().and_then(|s| {
+        let (w, h) = s.split_once('x')?;
+        Some((w.parse::<f32>().ok()?, h.parse::<f32>().ok()?))
+    }) {
+        ui.window().set_size(slint::LogicalSize::new(w, h));
+    }
     relais_ui::bind(
         &ui,
         Profile::new(&dir),

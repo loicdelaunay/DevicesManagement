@@ -1,6 +1,6 @@
 import {
     MaterialPalette, MaterialTypography, MaterialText, Icon, ScrollView, ListTile, TextField,
-    FilledIconButton, VerticalDivider, TonalButton, Badge,
+    FilledIconButton, VerticalDivider, TonalButton, Badge, IconButton,
 } from "@material";
 import { AppState } from "../state.slint";
 import { AppIcons } from "../icons.slint";
@@ -110,13 +110,21 @@ component Bubble {
 }
 
 export component MessagesView {
+    // Écran étroit (téléphone) : la liste puis le fil, l'un après l'autre.
+    in property <bool> compact;
     property <bool> composing;
+    property <bool> show_thread: root.composing || AppState.selected_conversation >= 0;
+
+    function back() {
+        root.composing = false;
+        AppState.select_conversation(-1);
+    }
 
     HorizontalLayout {
         // Liste des conversations
-        VerticalLayout {
+        if !root.compact || !root.show_thread : VerticalLayout {
             min_width: 240px;
-            max_width: 360px;
+            max_width: root.compact ? 10000px : 360px;
             horizontal_stretch: 1;
             PageHeader {
                 title: "Messages";
@@ -154,10 +162,10 @@ export component MessagesView {
                 }
             }
         }
-        VerticalDivider { }
+        if !root.compact : VerticalDivider { }
 
         // Fil de discussion
-        Rectangle {
+        if !root.compact || root.show_thread : Rectangle {
             horizontal_stretch: 2;
             background: MaterialPalette.surface_container_lowest;
 
@@ -165,10 +173,20 @@ export component MessagesView {
                 padding: 24px;
                 spacing: 16px;
                 alignment: start;
-                MaterialText {
-                    text: "Nouveau message";
-                    style: MaterialTypography.headline_small;
-                    color: MaterialPalette.on_surface;
+                HorizontalLayout {
+                    spacing: 8px;
+                    if root.compact : IconButton {
+                        icon: AppIcons.arrow_back;
+                        clicked => {
+                            root.back();
+                        }
+                    }
+                    MaterialText {
+                        vertical_alignment: center;
+                        text: "Nouveau message";
+                        style: MaterialTypography.headline_small;
+                        color: MaterialPalette.on_surface;
+                    }
                 }
                 number := TextField {
                     label: "Numéro du destinataire";
@@ -199,8 +217,20 @@ export component MessagesView {
             }
 
             if !root.composing && AppState.selected_conversation >= 0 : VerticalLayout {
-                PageHeader {
-                    title: AppState.conversation_title;
+                HorizontalLayout {
+                    padding_left: root.compact ? 8px : 0px;
+                    if root.compact : VerticalLayout {
+                        alignment: center;
+                        IconButton {
+                            icon: AppIcons.arrow_back;
+                            clicked => {
+                                root.back();
+                            }
+                        }
+                    }
+                    PageHeader {
+                        title: AppState.conversation_title;
+                    }
                 }
                 ScrollView {
                     viewport_y: min(0px, self.visible_height - self.viewport_height);

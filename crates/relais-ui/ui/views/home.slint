@@ -39,6 +39,7 @@ component StatCard inherits FilledCard {
 }
 
 export component HomeView {
+    in property <bool> compact;
     callback navigate(page: int);
 
     VerticalLayout {
@@ -121,7 +122,8 @@ export component HomeView {
                         if AppState.phone_id != "" : VerticalLayout {
                             alignment: center;
                             TonalButton {
-                                text: "Faire sonner";
+                                text: root.compact ? "" : "Faire sonner";
+                                tooltip: "Faire sonner";
                                 icon: AppIcons.ring_volume;
                                 clicked => {
                                     AppState.ring_device(AppState.phone_id);
@@ -136,7 +138,7 @@ export component HomeView {
                     StatCard {
                         icon: AppIcons.chat;
                         value: AppState.unread_count;
-                        label: "Messages non lus";
+                        label: root.compact ? "Non lus" : "Messages non lus";
                         clickable: true;
                         clicked => {
                             root.navigate(1);
@@ -145,7 +147,7 @@ export component HomeView {
                     StatCard {
                         icon: AppIcons.call_missed;
                         value: AppState.missed_calls;
-                        label: "Appels manqués";
+                        label: root.compact ? "Manqués" : "Appels manqués";
                         accent: MaterialPalette.error;
                         clickable: true;
                         clicked => {

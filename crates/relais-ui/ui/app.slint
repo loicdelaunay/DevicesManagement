@@ -110,11 +110,15 @@ export component AppWindow inherits MaterialWindow {
                     }
                     if root.page == 0 : HomeView {
                         vertical_stretch: 1;
+                        compact: root.compact;
                         navigate(p) => {
                             root.page = p;
                         }
                     }
-                    if root.page == 1 : MessagesView { vertical_stretch: 1; }
+                    if root.page == 1 : MessagesView {
+                        vertical_stretch: 1;
+                        compact: root.compact;
+                    }
                     if root.page == 2 : CallsView { vertical_stretch: 1; }
                     if root.page == 3 : NotificationsView { vertical_stretch: 1; }
                     if root.page == 4 : PlaceholderView {

@@ -73,6 +73,8 @@ jobs:
         with:
           tool: cargo-ndk
       - uses: gradle/actions/setup-gradle@v5
+      - name: Bibliothèques système de l'interface (tests sur l'hôte)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libfontconfig1-dev libxkbcommon-dev
       - name: Tests du pont Android (hôte)
         run: cargo test -p relais-android
       - name: Construction de l'APK (bibliothèque Rust + interface Slint + services Kotlin) et lint
