@@ -10,7 +10,7 @@ val abis: List<String> = (findProperty("relais.abis") as String? ?: "arm64-v8a,x
     .split(",").map { it.trim() }.filter { it.isNotEmpty() }
 val rustUi: Boolean = (findProperty("relais.rustUi") as String? ?: "true").toBoolean()
 val skipRust: Boolean = (findProperty("relais.skipRust") as String? ?: "false").toBoolean()
-val relaisVersionName: String = findProperty("relais.versionName") as String? ?: "0.1.0"
+val relaisVersionName: String = findProperty("relais.versionName") as String? ?: "0.2.0"
 val relaisVersionCode: Int = (findProperty("relais.versionCode") as String? ?: "1").toInt()
 
 fun sdkDirectory(): String {
