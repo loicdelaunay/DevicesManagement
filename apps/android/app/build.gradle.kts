@@ -87,9 +87,16 @@ val buildRust = tasks.register<Exec>("buildRust") {
     workingDir = repoRoot
     val sdk = sdkDirectory()
     val ndkDir = File(sdk, "ndk").listFiles()?.filter { it.isDirectory }?.maxByOrNull { it.name }
+    // android.jar utilisé par le backend Android de Slint pour compiler son assistant Java.
+    val androidJar = File(sdk, "platforms/android-36/android.jar").takeIf { it.exists() }
+        ?: File(sdk, "platforms").listFiles()
+            ?.map { File(it, "android.jar") }
+            ?.filter { it.exists() }
+            ?.maxByOrNull { it.parentFile.name }
     environment("ANDROID_HOME", sdk)
     environment("ANDROID_SDK_ROOT", sdk)
     ndkDir?.let { environment("ANDROID_NDK_HOME", it.path) }
+    androidJar?.let { environment("ANDROID_JAR", it.path) }
     environment("RELAIS_VERSION", relaisVersionName)
     val args = mutableListOf("cargo", "ndk")
     abis.forEach { args += listOf("-t", it) }

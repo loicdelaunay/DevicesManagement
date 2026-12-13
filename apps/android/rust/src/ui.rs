@@ -116,7 +116,7 @@ fn android_main(app: slint::android::AndroidApp) {
             return;
         }
     };
-    MaterialWindowAdapter::get(&ui).set_disable_hover(true);
+    ui.global::<MaterialWindowAdapter>().set_disable_hover(true);
     ui.set_default_device_name("Mon téléphone".into());
     relais_ui::bind(
         &ui,
