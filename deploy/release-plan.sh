@@ -4,7 +4,8 @@
 # Entrées (facultatives) :
 #   - message du dernier commit, lignes « Release: windows, android » et « Version: 1.4.0 »
 #   - $INPUT_PLATFORMS / $INPUT_VERSION (déclenchement manuel)
-# Sans ligne « Release: », toutes les plateformes sont publiées. « [skip release] » n'en publie aucune.
+# Sans ligne « Release: », toutes les plateformes sont publiées. « [skip release] » dans le titre
+# du commit n'en publie aucune.
 #
 # Version automatique depuis le dernier tag vX.Y.Z (commits conventionnels) :
 #   « feat » → mineure, « fix »/autres → correctif, « ! » ou « BREAKING CHANGE » → majeure
@@ -17,7 +18,9 @@ message=$(git log -1 --format=%B)
 trailer() { printf '%s\n' "$message" | sed -n "s/^$1:[[:space:]]*//Ip" | tail -1; }
 
 skip=false
-if [ -z "${INPUT_PLATFORMS:-}" ] && printf '%s' "$message" | grep -qiF '[skip release]'; then skip=true; fi
+# Seul le titre du commit compte (le corps peut citer « [skip release] » sans effet).
+subject=$(printf '%s\n' "$message" | head -1)
+if [ -z "${INPUT_PLATFORMS:-}" ] && printf '%s' "$subject" | grep -qiF '[skip release]'; then skip=true; fi
 
 platforms=${INPUT_PLATFORMS:-}
 [ -z "$platforms" ] && platforms=$(trailer Release)

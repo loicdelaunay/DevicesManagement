@@ -3,7 +3,7 @@
 # - Version : calculée depuis le dernier tag (commits conventionnels), ou ligne « Version: 1.2.3 »
 #   dans le message du commit.
 # - Plateformes : toutes par défaut, ou ligne « Release: windows, macos, android, server ».
-#   « [skip release] » dans le message : aucune publication.
+#   « [skip release] » dans le titre du commit : aucune publication.
 # - Déclenchement manuel possible (onglet Actions) avec plateformes et version.
 #
 # Secrets facultatifs (signature) :

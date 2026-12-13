@@ -131,7 +131,7 @@ installateur et version portable Windows, `.dmg` macOS universel, APK Android, s
   `!`/`BREAKING CHANGE` → majeure) ; forcée avec une ligne `Version: 1.0.0` dans le message du commit.
 - **Plateformes** : toutes par défaut ; une ligne `Release: windows, android` limite la publication.
   Mots-clés : `windows`, `macos`, `android`, `server` (ou `linux`), `all`.
-- **`[skip release]`** dans le message : aucune publication pour ce commit.
+- **`[skip release]`** dans le titre du commit : aucune publication.
 - Relance manuelle : onglet *Actions* › *Release* › *Run workflow*.
 
 Secrets GitHub facultatifs (*Settings › Secrets and variables › Actions*) :
