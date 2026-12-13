@@ -71,6 +71,7 @@ fn main() -> Result<()> {
         .init();
     let cli = Cli::parse();
     let paths = Paths::new(&cli.data_dir);
+    check_owner(&paths)?;
 
     match cli.command {
         Commands::Init {
@@ -227,6 +228,36 @@ fn main() -> Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+/// Refuse de travailler en root sur un dossier appartenant à un autre utilisateur
+/// (typiquement « relais ») : les fichiers créés appartiendraient à root et le
+/// service ne pourrait plus écrire dans sa base.
+fn check_owner(paths: &Paths) -> Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let euid = std::fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|s| {
+                s.lines()
+                    .find(|l| l.starts_with("Uid:"))
+                    .and_then(|l| l.split_whitespace().nth(2))
+                    .and_then(|v| v.parse::<u32>().ok())
+            });
+        if let (Some(0), Ok(meta)) = (euid, std::fs::metadata(&paths.data_dir))
+            && meta.uid() != 0
+        {
+            bail!(
+                "le dossier {} appartient à un autre utilisateur : lancez la commande avec lui, \
+                 par exemple « sudo -u relais relaisd … »",
+                paths.data_dir.display()
+            );
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = paths;
     Ok(())
 }
 

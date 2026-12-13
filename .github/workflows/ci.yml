@@ -90,6 +90,39 @@ jobs:
           path: apps/android/app/build/outputs/apk/debug/*.apk
           retention-days: 14
 
+  server-linux:
+    name: Serveur Linux autonome (x86_64, arm64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl, aarch64-unknown-linux-musl
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: server-musl
+      - name: Zig (compilation croisée statique)
+        uses: mlugg/setup-zig@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild,cargo-deb
+      - name: Binaires statiques, archives et paquets .deb
+        run: ./deploy/package-server.sh
+      - name: Essai du binaire x86_64
+        run: |
+          work=$(mktemp -d)
+          tar -C "$work" -xzf dist/relaisd-*-linux-x86_64.tar.gz
+          bin=$(ls "$work"/relaisd-*/relaisd)
+          file "$bin"
+          "$bin" --data-dir "$work/data" init --public-address 127.0.0.1:4433
+          "$bin" --data-dir "$work/data" status
+          dpkg-deb -I dist/relais-server_*_amd64.deb
+      - uses: actions/upload-artifact@v5
+        with:
+          name: relais-server-linux
+          path: dist/*
+          retention-days: 14
+
   server-image:
     name: Image Docker du serveur
     runs-on: ubuntu-latest

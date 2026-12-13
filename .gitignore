@@ -14,3 +14,4 @@ apps/android/local.properties
 *.jks
 # Données locales de développement
 /dev-data/
+dist/

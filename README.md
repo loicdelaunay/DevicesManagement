@@ -98,6 +98,22 @@ Installation : `adb install -r app-debug.apk`, ou copie du fichier sur le télé
 
 ## Déploiement du serveur
 
+- **Binaire autonome (recommandé, sans Docker)** : archives `relaisd-<version>-linux-x86_64.tar.gz` et
+  `…-linux-aarch64.tar.gz` (binaire statique, fonctionne sur toute distribution, Raspberry Pi compris),
+  ou paquets `relais-server_<version>-1_amd64.deb` / `_arm64.deb`. Ils sont produits par la CI (artefact
+  `relais-server-linux`) ou en local avec `deploy/package-server.sh`.
+
+  ```bash
+  tar xzf relaisd-0.1.0-linux-x86_64.tar.gz && cd relaisd-0.1.0-linux-x86_64
+  ```
+
+  ```bash
+  sudo ./install.sh --public-address relais.mondomaine.fr:4433
+  ```
+
+  Le script installe `/usr/local/bin/relaisd`, crée l'utilisateur `relais`, le dossier `/var/lib/relais`,
+  le service systemd, initialise et démarre le serveur (`--uninstall` pour le retirer).
+  Les commandes d'administration se lancent avec cet utilisateur : `sudo -u relais relaisd pair`.
 - **Docker** : voir [`deploy/docker-compose.yml`](deploy/docker-compose.yml) ou [`deploy/Dockerfile`](deploy/Dockerfile).
 - **systemd** : voir [`deploy/systemd/relaisd.service`](deploy/systemd/relaisd.service).
 - Ouvrez le port **UDP 4433** (ou celui choisi) et renseignez `public_addresses` dans `config.toml`

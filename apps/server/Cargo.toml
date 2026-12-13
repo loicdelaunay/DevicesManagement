@@ -40,9 +40,12 @@ name = "relais-server"
 maintainer = "Relais contributors"
 section = "net"
 priority = "optional"
+extended-description = "Hub de synchronisation, historique et autorité d'appairage pour les appareils Relais."
 assets = [
     ["target/release/relaisd", "usr/bin/", "755"],
     ["../../deploy/systemd/relaisd.service", "lib/systemd/system/", "644"],
     ["../../deploy/config.example.toml", "usr/share/doc/relais-server/", "644"],
 ]
-systemd-units = { enable = false }
+maintainer-scripts = "../../deploy/debian/"
+# Binaire statique : seule dépendance, adduser (création de l'utilisateur « relais »).
+depends = "adduser"

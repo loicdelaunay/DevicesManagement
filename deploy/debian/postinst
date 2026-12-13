@@ -1,0 +1,20 @@
+#!/bin/sh
+set -e
+if [ "$1" = "configure" ]; then
+    if ! getent passwd relais >/dev/null; then
+        adduser --system --group --home /var/lib/relais --no-create-home --shell /usr/sbin/nologin relais
+    fi
+    mkdir -p /var/lib/relais
+    chown relais:relais /var/lib/relais
+    chmod 700 /var/lib/relais
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    if [ ! -f /var/lib/relais/config.toml ]; then
+        echo "Relais installé. Pour démarrer :"
+        echo "  sudo -u relais relaisd init --public-address <hôte>:4433"
+        echo "  sudo systemctl enable --now relaisd"
+        echo "  sudo -u relais relaisd pair"
+    else
+        systemctl try-restart relaisd >/dev/null 2>&1 || true
+    fi
+fi
+#DEBHELPER#

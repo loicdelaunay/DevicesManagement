@@ -184,7 +184,8 @@ Ce que je peux valider ici (conteneur Linux) : cœur, serveur, tests d'intégrat
 | 2 — UI Slint + desktop | ✅ écrans Material 3, zone de notification, démarrage auto, notifications système |
 | 3 — Android de base | ✅ code écrit, APK construit, pont JNI testé sur JVM ; **reste à valider sur un vrai téléphone** |
 | 4 — Messages & appels | ✅ côté protocole/UI/Android (SMS, journal, appels en direct, décrocher/raccrocher/composer) ; MMS à venir |
-| 5 à 9 | ⏳ fichiers, contrôle à distance, serveur comme appareil (déjà métriques + notifications), release, options |
+| 7 — Packaging serveur | ✅ binaires statiques musl x86_64/arm64, archives avec `install.sh`, paquets `.deb`, Docker, systemd |
+| 5, 6, 8, 9 | ⏳ fichiers, contrôle à distance, release automatique, options |
 
 ## 9. CI/CD
 
