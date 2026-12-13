@@ -109,6 +109,11 @@ impl Hub {
         }
     }
 
+    /// Connexion QUIC d'un appareil connecté (pour lui ouvrir un tunnel).
+    pub fn connection(&self, device_id: &str) -> Option<Connection> {
+        self.sessions().get(device_id).map(|e| e.conn.clone())
+    }
+
     /// Ferme la session d'un appareil.
     pub fn close(&self, device_id: &str, code: u32, reason: &str) {
         if let Some(entry) = self.sessions().get(device_id) {

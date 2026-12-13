@@ -7,6 +7,7 @@ members = [
     "crates/relais-net",
     "crates/relais-core",
     "crates/relais-ui",
+    "crates/relais-files",
     "apps/server",
     "apps/cli",
     "apps/desktop",
@@ -19,6 +20,7 @@ default-members = [
     "crates/relais-store",
     "crates/relais-net",
     "crates/relais-core",
+    "crates/relais-files",
     "apps/server",
     "apps/cli",
 ]
@@ -37,6 +39,7 @@ relais-store = { path = "crates/relais-store" }
 relais-net = { path = "crates/relais-net" }
 relais-core = { path = "crates/relais-core" }
 relais-ui = { path = "crates/relais-ui" }
+relais-files = { path = "crates/relais-files" }
 
 anyhow = "1"
 thiserror = "2"
@@ -69,6 +72,10 @@ slint-build = "1.19"
 notify-rust = "4"
 auto-launch = "0.6"
 single-instance = "0.3"
+zune-jpeg = "0.4"
+jpeg-encoder = "0.7"
+arboard = { version = "3", default-features = false }
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 tempfile = "3"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 directories = "6"

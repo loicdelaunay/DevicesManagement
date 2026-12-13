@@ -44,6 +44,7 @@ component SettingRow inherits HorizontalLayout {
 
 export component SettingsView {
     property <bool> confirm_unpair;
+    callback open_apps();
 
     VerticalLayout {
         PageHeader {
@@ -119,6 +120,87 @@ export component SettingsView {
                                         clicked => {
                                             AppState.request_permission(p.id);
                                         }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if AppState.mobile && AppState.notification_sharing_available : MaterialText {
+                    text: "Notifications partagées";
+                    style: MaterialTypography.title_small;
+                    color: MaterialPalette.primary;
+                }
+                if AppState.mobile && AppState.notification_sharing_available : OutlinedCard {
+                    VerticalLayout {
+                        SettingRow {
+                            icon: AppState.notification_sharing ? AppIcons.notifications : AppIcons.notifications_off;
+                            title: "Partager les notifications";
+                            text: AppState.notification_sharing ? AppState.notification_apps_enabled + " application(s) sur " + AppState.notification_apps_total + " partagée(s)" : "En pause : rien n'est envoyé à vos autres appareils.";
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal_stretch: 0;
+                                Switch {
+                                    checked: AppState.notification_sharing;
+                                    checked_state_changed(checked) => {
+                                        AppState.set_notification_sharing(checked);
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalDivider { }
+                        SettingRow {
+                            icon: AppIcons.apps;
+                            title: "Choisir les applications";
+                            text: "Activez ou coupez chaque application, ou toutes d'un coup.";
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal_stretch: 0;
+                                TextButton {
+                                    text: "Choisir";
+                                    clicked => {
+                                        root.open_apps();
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                MaterialText {
+                    text: "Presse-papiers";
+                    style: MaterialTypography.title_small;
+                    color: MaterialPalette.primary;
+                }
+                OutlinedCard {
+                    VerticalLayout {
+                        if !AppState.mobile : SettingRow {
+                            icon: AppIcons.content_copy;
+                            title: "Presse-papiers partagé";
+                            text: "Le texte copié sur cet ordinateur est copié sur le téléphone, et inversement via le menu Partager d'Android.";
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal_stretch: 0;
+                                Switch {
+                                    checked: AppState.clipboard_sync;
+                                    checked_state_changed(checked) => {
+                                        AppState.set_clipboard_sync(checked);
+                                    }
+                                }
+                            }
+                        }
+                        if AppState.mobile : SettingRow {
+                            icon: AppIcons.content_copy;
+                            title: "Envoyer le presse-papiers";
+                            text: "Copie le texte du presse-papiers de ce téléphone sur vos ordinateurs connectés.";
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal_stretch: 0;
+                                TextButton {
+                                    text: "Envoyer";
+                                    clicked => {
+                                        AppState.send_clipboard();
                                     }
                                 }
                             }

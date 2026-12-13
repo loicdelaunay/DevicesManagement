@@ -31,6 +31,8 @@ directories.workspace = true
 notify-rust.workspace = true
 auto-launch.workspace = true
 single-instance.workspace = true
+arboard.workspace = true
+rfd.workspace = true
 
 [build-dependencies]
 slint-build.workspace = true

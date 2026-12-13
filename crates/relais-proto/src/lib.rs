@@ -81,6 +81,69 @@ pub async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> io::Result<Opti
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
+/// Écrit un message Protobuf quelconque préfixé par sa longueur (tunnels).
+pub async fn write_message<W: AsyncWrite + Unpin + ?Sized, M: Message>(
+    writer: &mut W,
+    message: &M,
+) -> io::Result<()> {
+    let len = message.encoded_len();
+    if len > MAX_FRAME_LEN {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("message trop grand ({len} octets)"),
+        ));
+    }
+    let mut buf = Vec::with_capacity(4 + len);
+    buf.extend_from_slice(&(len as u32).to_be_bytes());
+    message
+        .encode(&mut buf)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    writer.write_all(&buf).await
+}
+
+/// Lit un message Protobuf préfixé par sa longueur. `Ok(None)` en fin de flux.
+pub async fn read_message<R: AsyncRead + Unpin + ?Sized, M: Message + Default>(
+    reader: &mut R,
+) -> io::Result<Option<M>> {
+    let mut len_buf = [0u8; 4];
+    match reader.read_exact(&mut len_buf).await {
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    let len = u32::from_be_bytes(len_buf) as usize;
+    if len > MAX_FRAME_LEN {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("message annoncé trop grand ({len} octets)"),
+        ));
+    }
+    let mut buf = vec![0u8; len];
+    reader.read_exact(&mut buf).await?;
+    M::decode(buf.as_slice())
+        .map(Some)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+/// Types de tunnels.
+pub mod tunnel_kind {
+    pub const FS_LIST: &str = "fs.list";
+    pub const FS_FETCH: &str = "fs.fetch";
+    pub const FS_PUSH: &str = "fs.push";
+    pub const SCREEN: &str = "screen";
+}
+
+impl TunnelReply {
+    /// Réponse d'erreur.
+    pub fn failure(error: impl Into<String>) -> Self {
+        TunnelReply {
+            ok: false,
+            error: error.into(),
+            ..Default::default()
+        }
+    }
+}
+
 impl Frame {
     /// Construit une trame à partir de son contenu.
     pub fn new(body: frame::Body) -> Self {

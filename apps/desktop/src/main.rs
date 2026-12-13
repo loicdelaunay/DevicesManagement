@@ -23,6 +23,7 @@ const APP_NAME: &str = "Relais";
 
 struct DesktopHooks {
     autostart: Option<auto_launch::AutoLaunch>,
+    clipboard: std::sync::Mutex<Option<arboard::Clipboard>>,
 }
 
 impl DesktopHooks {
@@ -37,8 +38,36 @@ impl DesktopHooks {
             builder.set_macos_launch_mode(auto_launch::MacOSLaunchMode::LaunchAgent);
             builder.build().ok()
         });
-        DesktopHooks { autostart }
+        DesktopHooks {
+            autostart,
+            clipboard: std::sync::Mutex::new(None),
+        }
     }
+
+    fn with_clipboard<T>(&self, f: impl FnOnce(&mut arboard::Clipboard) -> Option<T>) -> Option<T> {
+        let mut slot = self.clipboard.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_none() {
+            *slot = arboard::Clipboard::new().ok();
+        }
+        slot.as_mut().and_then(f)
+    }
+}
+
+/// Dossier partagé de l'ordinateur (visible depuis les autres appareils) : ~/Relais.
+fn shared_dir() -> Option<PathBuf> {
+    let dir = directories::UserDirs::new()?.home_dir().join("Relais");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir)
+}
+
+/// Dossier de réception : Téléchargements/Relais.
+fn inbox_dir() -> Option<PathBuf> {
+    let dirs = directories::UserDirs::new()?;
+    let base = dirs
+        .download_dir()
+        .map(|d| d.to_path_buf())
+        .unwrap_or_else(|| dirs.home_dir().join("Downloads"));
+    Some(base.join("Relais"))
 }
 
 impl Hooks for DesktopHooks {
@@ -72,6 +101,49 @@ impl Hooks for DesktopHooks {
             launcher.disable()?;
         }
         Ok(())
+    }
+
+    fn file_areas(&self) -> (Option<PathBuf>, Option<PathBuf>) {
+        (shared_dir(), inbox_dir())
+    }
+
+    fn downloads_dir(&self) -> Option<PathBuf> {
+        inbox_dir()
+    }
+
+    fn can_pick_files(&self) -> bool {
+        true
+    }
+
+    fn pick_file(&self) -> Option<PathBuf> {
+        rfd::FileDialog::new()
+            .set_title("Envoyer un fichier")
+            .pick_file()
+    }
+
+    fn on_file_received(&self, path: &std::path::Path) {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        self.notify(
+            "Fichier reçu",
+            &format!(
+                "{name} — {}",
+                path.parent()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_default()
+            ),
+        );
+    }
+
+    fn read_clipboard(&self) -> Option<String> {
+        self.with_clipboard(|c| c.get_text().ok())
+    }
+
+    fn set_clipboard(&self, text: &str) -> Result<()> {
+        self.with_clipboard(|c| c.set_text(text.to_owned()).ok())
+            .context("presse-papiers indisponible")
     }
 
     fn autostart_enabled(&self) -> bool {

@@ -19,6 +19,7 @@ serde.workspace = true
 toml.workspace = true
 chrono.workspace = true
 qrcode.workspace = true
+zune-jpeg.workspace = true
 
 # Un backend est nécessaire pour les images SVG embarquées : winit sur ordinateur,
 # android-activity sur Android.

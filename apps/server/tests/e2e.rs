@@ -61,11 +61,20 @@ impl Fixture {
 }
 
 fn start_client(profile: &Profile) -> (Client, broadcast::Receiver<ClientEvent>) {
+    start_client_with(profile, None)
+}
+
+fn start_client_with(
+    profile: &Profile,
+    shared_dir: Option<std::path::PathBuf>,
+) -> (Client, broadcast::Receiver<ClientEvent>) {
     let client = Client::start(
         profile.clone(),
         ClientOptions {
             app_version: "test".into(),
             platform: "test".into(),
+            shared_dir,
+            inbox_dir: Some(profile.dir().join("recus")),
         },
     )
     .unwrap();
@@ -436,6 +445,165 @@ async fn revoked_device_is_disconnected_for_good() {
         matches!(e, ClientEvent::Connection(ConnectionState::Revoked)).then_some(())
     })
     .await;
+    phone.shutdown().await;
+    desktop.shutdown().await;
+    f.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_between_devices_and_server() {
+    let f = Fixture::start();
+    let phone_profile = f.pair("Téléphone", DeviceKind::Phone).await;
+    let desktop_profile = f.pair("PC", DeviceKind::Desktop).await;
+    let phone_id = phone_profile.load_config().unwrap().device_id;
+    let server_id = f.server.server_id().to_string();
+
+    // Stockage partagé du téléphone.
+    let storage = f.dir.path().join("stockage-telephone");
+    std::fs::create_dir_all(storage.join("DCIM/Camera")).unwrap();
+    let photo: Vec<u8> = (0..1_500_000u32).map(|i| (i % 253) as u8).collect();
+    std::fs::write(storage.join("DCIM/Camera/IMG_0001.jpg"), &photo).unwrap();
+
+    let (phone, mut phone_rx) = start_client_with(&phone_profile, Some(storage.clone()));
+    let (desktop, mut desktop_rx) = start_client(&desktop_profile);
+    wait_connected(&phone, &mut phone_rx).await;
+    wait_connected(&desktop, &mut desktop_rx).await;
+
+    // Parcourir et télécharger depuis le téléphone.
+    let root = desktop.list_files(&phone_id, "").await.unwrap();
+    assert_eq!(root.entries[0].name, "DCIM");
+    assert!(root.entries[0].is_dir);
+    let camera = desktop.list_files(&phone_id, "DCIM/Camera").await.unwrap();
+    assert_eq!(camera.entries[0].size, photo.len() as u64);
+    let downloads = f.dir.path().join("telechargements");
+    let saved = desktop
+        .download_file(&phone_id, "DCIM/Camera/IMG_0001.jpg", &downloads)
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(&saved).unwrap(), photo);
+    assert!(desktop.list_files(&phone_id, "../..").await.is_err());
+
+    // Envoyer un fichier au téléphone : il arrive dans son dossier de réception.
+    let doc = f.dir.path().join("rapport.pdf");
+    std::fs::write(&doc, b"%PDF-1.7 contenu").unwrap();
+    assert_eq!(
+        desktop.upload_file(&phone_id, &doc).await.unwrap(),
+        "rapport.pdf"
+    );
+    let received = wait_for(&mut phone_rx, |e| match e {
+        ClientEvent::Transfer(t) if t.finished && t.incoming => Some(t.clone()),
+        _ => None,
+    })
+    .await;
+    assert!(received.error.is_none());
+    assert_eq!(
+        std::fs::read(received.path.unwrap()).unwrap(),
+        b"%PDF-1.7 contenu"
+    );
+
+    // Le serveur sert d'espace de stockage.
+    desktop.upload_file(&server_id, &doc).await.unwrap();
+    let on_server = desktop.list_files(&server_id, "").await.unwrap();
+    assert!(on_server.entries.iter().any(|e| e.name == "rapport.pdf"));
+    let back = phone
+        .download_file(&server_id, "rapport.pdf", &f.dir.path().join("tel-dl"))
+        .await
+        .unwrap();
+    assert_eq!(std::fs::read(back).unwrap(), b"%PDF-1.7 contenu");
+
+    // Un ordinateur sans dossier partagé refuse poliment.
+    let desktop_id = desktop_profile.load_config().unwrap().device_id;
+    let err = phone.list_files(&desktop_id, "").await.unwrap_err();
+    assert!(err.to_string().contains("ne partage pas"), "{err:#}");
+
+    // Cible hors ligne.
+    phone.shutdown().await;
+    let err = desktop.list_files(&phone_id, "").await.unwrap_err();
+    assert!(err.to_string().contains("hors ligne"), "{err:#}");
+
+    desktop.shutdown().await;
+    f.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn screen_sharing_session() {
+    use relais_core::ViewerEvent;
+    use relais_proto::{InputEvent, ScreenFrame, Tap, input_event};
+
+    let f = Fixture::start();
+    let phone_profile = f.pair("Téléphone", DeviceKind::Phone).await;
+    let desktop_profile = f.pair("PC", DeviceKind::Desktop).await;
+    let phone_id = phone_profile.load_config().unwrap().device_id;
+    let (phone, mut phone_rx) = start_client(&phone_profile);
+    let (desktop, mut desktop_rx) = start_client(&desktop_profile);
+    wait_connected(&phone, &mut phone_rx).await;
+    wait_connected(&desktop, &mut desktop_rx).await;
+
+    let mut viewer = desktop.open_screen(&phone_id, 720, 15).await.unwrap();
+    let (session, max_width) = wait_for(&mut phone_rx, |e| match e {
+        ClientEvent::ScreenRequested {
+            session_id,
+            max_width,
+            ..
+        } => Some((session_id.clone(), *max_width)),
+        _ => None,
+    })
+    .await;
+    assert_eq!(max_width, 720);
+    assert_eq!(session, viewer.session_id);
+
+    // Le téléphone envoie des images.
+    for i in 0..3u8 {
+        assert!(phone.push_screen_frame(
+            &session,
+            ScreenFrame {
+                jpeg: vec![0xff, 0xd8, i],
+                width: 720,
+                height: 1600,
+                timestamp_ms: i as i64,
+            }
+        ));
+        match tokio::time::timeout(TIMEOUT, viewer.next()).await.unwrap() {
+            Some(ViewerEvent::Frame(frame)) => {
+                assert_eq!(frame.jpeg[2], i);
+                assert_eq!(frame.height, 1600);
+            }
+            other => panic!("image attendue : {other:?}"),
+        }
+    }
+
+    // Le PC touche l'écran.
+    assert!(viewer.send_input(InputEvent {
+        kind: Some(input_event::Kind::Tap(Tap { x: 0.5, y: 0.25 })),
+    }));
+    let input = wait_for(&mut phone_rx, |e| match e {
+        ClientEvent::ScreenInput { input, .. } => Some(input.clone()),
+        _ => None,
+    })
+    .await;
+    assert!(matches!(input.kind, Some(input_event::Kind::Tap(t)) if t.x == 0.5 && t.y == 0.25));
+
+    // Le PC arrête : le téléphone est prévenu.
+    viewer.stop();
+    wait_for(&mut phone_rx, |e| {
+        matches!(e, ClientEvent::ScreenStopped { session_id } if *session_id == session)
+            .then_some(())
+    })
+    .await;
+
+    // Refus côté téléphone (autorisation refusée).
+    let mut viewer = desktop.open_screen(&phone_id, 720, 15).await.unwrap();
+    let session = wait_for(&mut phone_rx, |e| match e {
+        ClientEvent::ScreenRequested { session_id, .. } => Some(session_id.clone()),
+        _ => None,
+    })
+    .await;
+    phone.reject_screen(&session, "Partage refusé sur le téléphone");
+    match tokio::time::timeout(TIMEOUT, viewer.next()).await.unwrap() {
+        Some(ViewerEvent::Ended(Some(reason))) => assert!(reason.contains("refusé")),
+        other => panic!("refus attendu : {other:?}"),
+    }
+
     phone.shutdown().await;
     desktop.shutdown().await;
     f.server.shutdown().await;

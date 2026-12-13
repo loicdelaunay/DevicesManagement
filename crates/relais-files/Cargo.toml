@@ -1,0 +1,17 @@
+[package]
+name = "relais-files"
+description = "Espaces de fichiers partagés et tunnels de fichiers de Relais"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+relais-proto.workspace = true
+tokio = { workspace = true, features = ["fs", "io-util"] }
+anyhow.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true }

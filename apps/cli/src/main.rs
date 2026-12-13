@@ -20,6 +20,7 @@ use relais_proto::{DeviceKind, NotificationPosted, RingDevice, SendSms, command,
 use tokio::sync::broadcast;
 
 mod demo;
+mod demo_screen;
 
 #[derive(Parser)]
 #[command(name = "relais", version = relais_core::app_version(), about = "Client Relais en ligne de commande")]
@@ -34,6 +35,25 @@ struct Cli {
     profile: PathBuf,
     #[command(subcommand)]
     command: Commands,
+}
+
+#[derive(Subcommand)]
+enum FilesAction {
+    /// Liste un dossier.
+    Ls {
+        device: String,
+        #[arg(default_value = "")]
+        path: String,
+    },
+    /// Télécharge un fichier.
+    Get {
+        device: String,
+        path: String,
+        #[arg(long, default_value = ".")]
+        to: PathBuf,
+    },
+    /// Envoie un fichier.
+    Put { device: String, file: PathBuf },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -58,6 +78,17 @@ enum Commands {
         /// Répond automatiquement « OK » aux commandes reçues (téléphone simulé).
         #[arg(long)]
         auto_reply: bool,
+        /// Dossier partagé (parcourable et téléchargeable par les autres appareils).
+        #[arg(long)]
+        share: Option<PathBuf>,
+        /// Accepte les sessions de contrôle à distance avec un écran de test animé.
+        #[arg(long)]
+        screen: bool,
+    },
+    /// Fichiers d'un autre appareil (ou du serveur).
+    Files {
+        #[command(subcommand)]
+        action: FilesAction,
     },
     /// Publie une notification (comme le ferait un téléphone).
     Notify {
@@ -129,9 +160,19 @@ async fn main() -> Result<()> {
                 outcome.verification_code
             );
         }
-        Commands::Listen { auto_reply } => {
-            let (client, mut rx) = connect(&profile).await?;
+        Commands::Listen {
+            auto_reply,
+            share,
+            screen,
+        } => {
+            let options = ClientOptions {
+                shared_dir: share,
+                ..ClientOptions::default()
+            };
+            let (client, mut rx) = connect_with(&profile, options).await?;
+            let client = std::sync::Arc::new(client);
             println!("Connecté. Ctrl+C pour quitter.");
+            let mut screens = demo_screen::Screens::default();
             loop {
                 tokio::select! {
                     _ = tokio::signal::ctrl_c() => break,
@@ -142,10 +183,40 @@ async fn main() -> Result<()> {
                                 client.report_result(&cmd.id, Ok(()))?;
                                 println!("  → répondu OK");
                             }
+                            if screen {
+                                screens.handle(&client, &event);
+                            } else if let ClientEvent::ScreenRequested { session_id, .. } = &event {
+                                client.reject_screen(session_id, "cet appareil ne partage pas son écran (option --screen)");
+                            }
                         }
                         Err(broadcast::error::RecvError::Lagged(n)) => println!("({n} événements sautés)"),
                         Err(_) => break,
                     }
+                }
+            }
+            client.shutdown().await;
+        }
+        Commands::Files { action } => {
+            let (client, _rx) = connect(&profile).await?;
+            match action {
+                FilesAction::Ls { device, path } => {
+                    let listing = client.list_files(&device, &path).await?;
+                    println!("/{}", listing.path);
+                    for e in listing.entries {
+                        if e.is_dir {
+                            println!("  {}/", e.name);
+                        } else {
+                            println!("  {}  ({} o)", e.name, e.size);
+                        }
+                    }
+                }
+                FilesAction::Get { device, path, to } => {
+                    let saved = client.download_file(&device, &path, &to).await?;
+                    println!("Enregistré : {}", saved.display());
+                }
+                FilesAction::Put { device, file } => {
+                    let name = client.upload_file(&device, &file).await?;
+                    println!("Envoyé, enregistré sous « {name} ».");
                 }
             }
             client.shutdown().await;
@@ -233,7 +304,14 @@ async fn main() -> Result<()> {
 }
 
 async fn connect(profile: &Profile) -> Result<(Client, broadcast::Receiver<ClientEvent>)> {
-    let client = Client::start(profile.clone(), ClientOptions::default())?;
+    connect_with(profile, ClientOptions::default()).await
+}
+
+async fn connect_with(
+    profile: &Profile,
+    options: ClientOptions,
+) -> Result<(Client, broadcast::Receiver<ClientEvent>)> {
+    let client = Client::start(profile.clone(), options)?;
     let mut rx = client.subscribe();
     if client.connection_state() != ConnectionState::Connected {
         wait(&mut rx, |e| {
@@ -387,5 +465,23 @@ fn print_event(client: &Client, event: &ClientEvent) {
             }
         ),
         ClientEvent::Synced => println!("[synchronisé]"),
+        ClientEvent::Transfer(t) if t.finished => println!(
+            "[transfert] {} {} : {}",
+            if t.incoming { "reçu" } else { "envoyé" },
+            t.name,
+            t.error.as_deref().unwrap_or("OK")
+        ),
+        ClientEvent::Transfer(_) => {}
+        ClientEvent::ScreenRequested {
+            from,
+            max_width,
+            fps,
+            ..
+        } => println!(
+            "[écran] demandé par {} ({max_width} px, {fps} i/s)",
+            client.state().device_name(from)
+        ),
+        ClientEvent::ScreenInput { input, .. } => println!("[écran] geste : {:?}", input.kind),
+        ClientEvent::ScreenStopped { .. } => println!("[écran] session terminée"),
     }
 }

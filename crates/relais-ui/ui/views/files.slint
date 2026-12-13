@@ -1,0 +1,261 @@
+import {
+    MaterialPalette, MaterialTypography, MaterialText, Icon, ScrollView, TonalButton,
+    IconButton, LinearProgressIndicator, CircularProgressIndicator, OutlinedCard, HorizontalDivider,
+} from "@material";
+import { AppState, FileItem, TransferItem } from "../state.slint";
+import { AppIcons } from "../icons.slint";
+import { PageHeader, EmptyState, InitialsAvatar, Helpers, SelectChip } from "../widgets.slint";
+
+component FileRow {
+    in property <FileItem> item;
+    callback activated();
+    height: 56px;
+
+    Rectangle {
+        x: 8px;
+        width: parent.width - 16px;
+        border_radius: 12px;
+        background: touch.has_hover ? MaterialPalette.surface_container_high : transparent;
+    }
+    touch := TouchArea {
+        mouse_cursor: pointer;
+        clicked => {
+            root.activated();
+        }
+    }
+    HorizontalLayout {
+        padding_left: 20px;
+        padding_right: 16px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                width: 24px;
+                source: root.item.is_dir ? AppIcons.folder_fill : AppIcons.download;
+                colorize: root.item.is_dir ? MaterialPalette.primary : MaterialPalette.on_surface_variant;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal_stretch: 1;
+            MaterialText {
+                min_width: 0px;
+                overflow: elide;
+                text: root.item.name;
+                style: MaterialTypography.body_large;
+                color: MaterialPalette.on_surface;
+            }
+            if root.item.details != "" : MaterialText {
+                text: root.item.details;
+                style: MaterialTypography.body_small;
+                color: MaterialPalette.on_surface_variant;
+            }
+        }
+        if root.item.is_dir : VerticalLayout {
+            alignment: center;
+            Icon {
+                width: 20px;
+                source: AppIcons.chevron_right;
+                colorize: MaterialPalette.on_surface_variant;
+            }
+        }
+    }
+}
+
+component TransferRow inherits VerticalLayout {
+    in property <TransferItem> item;
+    spacing: 4px;
+    padding_top: 6px;
+    padding_bottom: 6px;
+
+    HorizontalLayout {
+        spacing: 10px;
+        Icon {
+            width: 18px;
+            source: root.item.incoming ? AppIcons.download : AppIcons.upload;
+            colorize: root.item.failed ? MaterialPalette.error : MaterialPalette.primary;
+        }
+        MaterialText {
+            horizontal_stretch: 1;
+            min_width: 0px;
+            overflow: elide;
+            text: root.item.name;
+            style: MaterialTypography.label_large;
+            color: MaterialPalette.on_surface;
+        }
+        MaterialText {
+            text: root.item.status;
+            style: MaterialTypography.label_medium;
+            color: root.item.failed ? MaterialPalette.error : MaterialPalette.on_surface_variant;
+        }
+    }
+    MaterialText {
+        min_width: 0px;
+        overflow: elide;
+        text: root.item.peer;
+        style: MaterialTypography.body_small;
+        color: MaterialPalette.on_surface_variant;
+    }
+    if !root.item.finished : LinearProgressIndicator {
+        progress: root.item.progress;
+    }
+}
+
+export component FilesView {
+    in property <bool> compact;
+
+    VerticalLayout {
+        PageHeader {
+            title: "Fichiers";
+            subtitle: AppState.files_target_name != "" ? AppState.files_target_name + (AppState.files_path != "" ? " › " + AppState.files_path : "") : "Choisissez un appareil";
+            if AppState.files_target != "" && AppState.can_pick_files : VerticalLayout {
+                alignment: center;
+                TonalButton {
+                    text: root.compact ? "" : "Envoyer un fichier";
+                    tooltip: "Envoyer un fichier vers cet appareil";
+                    icon: AppIcons.upload;
+                    clicked => {
+                        AppState.files_upload();
+                    }
+                }
+            }
+        }
+
+        // Appareils dont on peut parcourir les fichiers
+        HorizontalLayout {
+            padding_left: 24px;
+            padding_right: 24px;
+            padding_bottom: 8px;
+            spacing: 8px;
+            alignment: start;
+            for t in AppState.file_targets : SelectChip {
+                text: t.name;
+                icon: Helpers.device_icon(t.kind);
+                selected: t.id == AppState.files_target;
+                clicked => {
+                    AppState.files_select_target(t.id);
+                }
+            }
+        }
+
+        if AppState.file_targets.length == 0 : EmptyState {
+            vertical_stretch: 1;
+            icon: AppIcons.folder;
+            title: "Aucun appareil en ligne";
+            text: "Les fichiers d'un téléphone, d'un ordinateur ou du serveur s'affichent ici quand ils sont connectés.";
+        }
+
+        if AppState.file_targets.length > 0 : HorizontalLayout {
+            vertical_stretch: 1;
+            // Liste du dossier
+            VerticalLayout {
+                horizontal_stretch: 2;
+                HorizontalLayout {
+                    padding_left: 16px;
+                    padding_right: 16px;
+                    spacing: 4px;
+                    height: 48px;
+                    IconButton {
+                        icon: AppIcons.arrow_back;
+                        tooltip: "Dossier parent";
+                        enabled: AppState.files_path != "";
+                        clicked => {
+                            AppState.files_up();
+                        }
+                    }
+                    MaterialText {
+                        horizontal_stretch: 1;
+                        vertical_alignment: center;
+                        text: "/" + AppState.files_path;
+                        style: MaterialTypography.title_small;
+                        color: MaterialPalette.on_surface_variant;
+                    }
+                    if AppState.files_loading : VerticalLayout {
+                        alignment: center;
+                        CircularProgressIndicator {
+                            width: 24px;
+                            height: 24px;
+                            indeterminate: true;
+                        }
+                    }
+                    IconButton {
+                        icon: AppIcons.refresh;
+                        tooltip: "Actualiser";
+                        clicked => {
+                            AppState.files_refresh();
+                        }
+                    }
+                }
+                if AppState.files_error != "" : EmptyState {
+                    vertical_stretch: 1;
+                    icon: AppIcons.block;
+                    title: "Impossible d'afficher ce dossier";
+                    text: AppState.files_error;
+                }
+                if AppState.files_error == "" && !AppState.files_loading && AppState.files.length == 0 : EmptyState {
+                    vertical_stretch: 1;
+                    icon: AppIcons.folder;
+                    title: "Dossier vide";
+                    text: "";
+                }
+                if AppState.files_error == "" : ScrollView {
+                    vertical_stretch: 1;
+                    VerticalLayout {
+                        width: parent.width;
+                        alignment: start;
+                        for f in AppState.files : FileRow {
+                            item: f;
+                            activated => {
+                                if f.is_dir {
+                                    AppState.files_open(f.path);
+                                } else {
+                                    AppState.files_download(f.path);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Transferts
+            if !root.compact : Rectangle {
+                width: 300px;
+                background: MaterialPalette.surface_container_low;
+                VerticalLayout {
+                    padding: 16px;
+                    spacing: 8px;
+                    MaterialText {
+                        text: "Transferts";
+                        style: MaterialTypography.title_medium;
+                        color: MaterialPalette.on_surface;
+                    }
+                    MaterialText {
+                        text: "Téléchargements : " + AppState.downloads_dir;
+                        wrap: word_wrap;
+                        overflow: clip;
+                        style: MaterialTypography.body_small;
+                        color: MaterialPalette.on_surface_variant;
+                    }
+                    HorizontalDivider { }
+                    if AppState.transfers.length == 0 : MaterialText {
+                        text: "Aucun transfert pour l'instant. Cliquez sur un fichier pour le télécharger.";
+                        wrap: word_wrap;
+                        overflow: clip;
+                        style: MaterialTypography.body_medium;
+                        color: MaterialPalette.on_surface_variant;
+                    }
+                    ScrollView {
+                        vertical_stretch: 1;
+                        VerticalLayout {
+                            width: parent.width;
+                            alignment: start;
+                            for t in AppState.transfers : TransferRow {
+                                item: t;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

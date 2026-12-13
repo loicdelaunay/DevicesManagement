@@ -154,3 +154,44 @@ export global Helpers {
         return AppIcons.computer;
     }
 }
+
+// Puce de sélection (style « filter chip » Material 3) avec un rappel au clic.
+export component SelectChip {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> selected;
+    callback clicked();
+    height: 32px;
+    width: chip_layout.preferred_width;
+
+    Rectangle {
+        border_radius: 8px;
+        background: root.selected ? MaterialPalette.secondary_container : touch.has_hover ? MaterialPalette.surface_container_high : transparent;
+        border_width: root.selected ? 0px : 1px;
+        border_color: MaterialPalette.outline_variant;
+    }
+    touch := TouchArea {
+        mouse_cursor: pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    chip_layout := HorizontalLayout {
+        padding_left: 8px;
+        padding_right: 12px;
+        spacing: 8px;
+        alignment: center;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            width: 18px;
+            source: root.selected ? AppIcons.check : root.icon;
+            colorize: root.selected ? MaterialPalette.on_secondary_container : MaterialPalette.on_surface_variant;
+        }
+        MaterialText {
+            vertical_alignment: center;
+            text: root.text;
+            style: MaterialTypography.label_large;
+            color: root.selected ? MaterialPalette.on_secondary_container : MaterialPalette.on_surface_variant;
+        }
+    }
+}

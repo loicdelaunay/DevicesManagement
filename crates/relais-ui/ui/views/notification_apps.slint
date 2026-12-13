@@ -1,0 +1,144 @@
+import {
+    MaterialPalette, MaterialTypography, MaterialText, Icon, ScrollView, OutlinedCard, Switch,
+    TextField, TonalButton, IconButton, HorizontalDivider,
+} from "@material";
+import { AppState } from "../state.slint";
+import { AppIcons } from "../icons.slint";
+import { PageHeader, InitialsAvatar } from "../widgets.slint";
+
+// Choix des applications dont les notifications sont partagées (téléphone).
+export component NotificationAppsView {
+    callback back();
+
+    VerticalLayout {
+        HorizontalLayout {
+            padding_left: 8px;
+            VerticalLayout {
+                alignment: center;
+                IconButton {
+                    icon: AppIcons.arrow_back;
+                    clicked => {
+                        root.back();
+                    }
+                }
+            }
+            PageHeader {
+                title: "Applications partagées";
+                subtitle: AppState.notification_apps_enabled + " sur " + AppState.notification_apps_total + " partagées";
+            }
+        }
+        VerticalLayout {
+            padding_left: 16px;
+            padding_right: 16px;
+            spacing: 12px;
+            OutlinedCard {
+                HorizontalLayout {
+                    padding: 14px;
+                    spacing: 12px;
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal_stretch: 1;
+                        MaterialText {
+                            text: "Partager les notifications";
+                            style: MaterialTypography.title_medium;
+                            color: MaterialPalette.on_surface;
+                        }
+                        MaterialText {
+                            text: AppState.notification_sharing ? "Les applications cochées apparaissent sur vos autres appareils." : "En pause : aucune notification n'est envoyée.";
+                            wrap: word_wrap;
+                            overflow: clip;
+                            style: MaterialTypography.body_small;
+                            color: MaterialPalette.on_surface_variant;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        horizontal_stretch: 0;
+                        Switch {
+                            checked: AppState.notification_sharing;
+                            checked_state_changed(checked) => {
+                                AppState.set_notification_sharing(checked);
+                            }
+                        }
+                    }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                TonalButton {
+                    horizontal_stretch: 1;
+                    text: "Tout activer";
+                    icon: AppIcons.check;
+                    clicked => {
+                        AppState.set_all_notification_apps(true);
+                    }
+                }
+                TonalButton {
+                    horizontal_stretch: 1;
+                    text: "Tout désactiver";
+                    icon: AppIcons.notifications_off;
+                    clicked => {
+                        AppState.set_all_notification_apps(false);
+                    }
+                }
+            }
+            TextField {
+                placeholder_text: "Rechercher une application";
+                leading_icon: AppIcons.search;
+                edited(text) => {
+                    AppState.filter_notification_apps(text);
+                }
+            }
+        }
+        ScrollView {
+            vertical_stretch: 1;
+            VerticalLayout {
+                width: parent.width;
+                alignment: start;
+                padding_top: 8px;
+                padding_bottom: 16px;
+                for app[i] in AppState.notification_apps : VerticalLayout {
+                    if i > 0 : HorizontalDivider { }
+                    HorizontalLayout {
+                        padding_left: 20px;
+                        padding_right: 20px;
+                        padding_top: 10px;
+                        padding_bottom: 10px;
+                        spacing: 14px;
+                        opacity: AppState.notification_sharing ? 1.0 : 0.5;
+                        InitialsAvatar {
+                            width: 36px;
+                            icon: AppIcons.apps;
+                            background: app.enabled ? MaterialPalette.primary_container : MaterialPalette.surface_container_highest;
+                            foreground: app.enabled ? MaterialPalette.on_primary_container : MaterialPalette.outline;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal_stretch: 1;
+                            MaterialText {
+                                text: app.name;
+                                style: MaterialTypography.body_large;
+                                color: MaterialPalette.on_surface;
+                            }
+                            MaterialText {
+                                text: app.package;
+                                style: MaterialTypography.body_small;
+                                color: MaterialPalette.on_surface_variant;
+                            }
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal_stretch: 0;
+                            Switch {
+                                checked: app.enabled;
+                                checked_state_changed(checked) => {
+                                    AppState.set_notification_app(app.package, checked);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

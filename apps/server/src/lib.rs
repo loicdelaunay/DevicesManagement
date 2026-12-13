@@ -27,7 +27,8 @@ use relais_net::{Connection, Endpoint, FrameWriter, FramedStream, ServerTls, Var
 use relais_proto::{
     Command, CommandAck, CommandResult, DeviceInfo, DeviceKind, DeviceList, DeviceStatus, Event,
     EventAck, Frame, NotificationPosted, PROTOCOL_VERSION, PairRequest, PairResponse, PairingLink,
-    SyncComplete, Welcome, command, error_code, event, frame, new_id, now_ms,
+    SyncComplete, TunnelMessage, TunnelOpen, TunnelReply, Welcome, command, error_code, event,
+    frame, new_id, now_ms, read_message, tunnel_kind, tunnel_message, write_message,
 };
 use relais_store::{DeviceRecord, ServerStore, StoredCommand, TokenCheck};
 use tokio::sync::mpsc;
@@ -483,7 +484,7 @@ impl Shared {
 
     // ------------------------------------------------------------------ Sessions
 
-    async fn handle_device(&self, conn: &Connection, cert: Vec<u8>) -> Result<()> {
+    async fn handle_device(self: &Arc<Self>, conn: &Connection, cert: Vec<u8>) -> Result<()> {
         let device_id = DeviceId::from_certificate(&cert)?.to_string();
         let authorized = self.ctx.store.device(&device_id)?.is_some_and(|d| {
             !d.revoked
@@ -500,6 +501,24 @@ impl Shared {
 
         let stream = tokio::time::timeout(HANDSHAKE_TIMEOUT, FramedStream::accept(conn)).await??;
         let (mut writer, mut reader) = stream.split();
+
+        // Les flux suivants sont des tunnels (fichiers, écran).
+        let tunnels = {
+            let shared = self.clone();
+            let conn = conn.clone();
+            let origin = device_id.clone();
+            tokio::spawn(async move {
+                while let Ok((send, recv)) = conn.accept_bi().await {
+                    let shared = shared.clone();
+                    let origin = origin.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = shared.handle_tunnel(&origin, send, recv).await {
+                            tracing::debug!("tunnel de {origin} : {e:#}");
+                        }
+                    });
+                }
+            })
+        };
         let hello = match tokio::time::timeout(HANDSHAKE_TIMEOUT, reader.recv()).await?? {
             Some(Frame {
                 body: Some(frame::Body::Hello(h)),
@@ -614,11 +633,99 @@ impl Shared {
         }
         .await;
 
+        tunnels.abort();
         self.hub.unregister(&device_id, generation);
         self.ctx.store.touch_device(&device_id, now_ms(), "", "")?;
         tracing::info!("appareil déconnecté : {device_id}");
         self.broadcast_devices();
         result
+    }
+
+    /// Relaie un tunnel vers l'appareil cible, ou le sert localement s'il vise le serveur.
+    async fn handle_tunnel(
+        &self,
+        origin: &str,
+        mut send: relais_net::SendStream,
+        mut recv: relais_net::RecvStream,
+    ) -> Result<()> {
+        let mut open: TunnelOpen = tokio::time::timeout(HANDSHAKE_TIMEOUT, read_message(&mut recv))
+            .await??
+            .context("tunnel vide")?;
+        open.origin = origin.to_owned();
+
+        async fn fail(send: &mut relais_net::SendStream, kind: &str, error: &str) -> Result<()> {
+            let reply = TunnelReply::failure(error);
+            if kind == tunnel_kind::SCREEN {
+                write_message(
+                    send,
+                    &TunnelMessage {
+                        body: Some(tunnel_message::Body::Reply(reply)),
+                    },
+                )
+                .await?;
+            } else {
+                write_message(send, &reply).await?;
+            }
+            send.finish()?;
+            Ok(())
+        }
+
+        if open.target == self.server_id() {
+            if open.kind == tunnel_kind::SCREEN {
+                return fail(
+                    &mut send,
+                    &open.kind,
+                    "le serveur n'a pas d'écran à partager",
+                )
+                .await;
+            }
+            let dir = self.ctx.paths.files();
+            tokio::fs::create_dir_all(&dir).await?;
+            let area = relais_files::FileArea::new(&dir);
+            let saved = relais_files::serve_tunnel(
+                &open,
+                Some(&area),
+                &dir,
+                &mut recv,
+                &mut send,
+                &mut |_, _| {},
+            )
+            .await?;
+            send.finish()?;
+            if let Some(path) = saved {
+                let from = self
+                    .ctx
+                    .store
+                    .device(origin)?
+                    .map(|d| d.name)
+                    .unwrap_or_default();
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                tracing::info!("fichier reçu de {from} : {name}");
+                self.notify(
+                    &format!("server:file:{}", open.tunnel_id),
+                    "Fichier reçu sur le serveur",
+                    &format!("« {name} » envoyé par {from}."),
+                );
+            }
+            return Ok(());
+        }
+
+        let Some(target) = self.hub.connection(&open.target) else {
+            return fail(&mut send, &open.kind, "appareil cible hors ligne").await;
+        };
+        let (mut t_send, mut t_recv) = target.open_bi().await?;
+        write_message(&mut t_send, &open).await?;
+        // Relais transparent dans les deux sens.
+        let up = async {
+            let _ = tokio::io::copy(&mut recv, &mut t_send).await;
+            let _ = t_send.finish();
+        };
+        let down = async {
+            let _ = tokio::io::copy(&mut t_recv, &mut send).await;
+            let _ = send.finish();
+        };
+        tokio::join!(up, down);
+        Ok(())
     }
 
     async fn handle_frame(

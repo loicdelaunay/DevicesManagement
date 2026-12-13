@@ -20,6 +20,7 @@ relais-proto.workspace = true
 relais-crypto.workspace = true
 relais-store.workspace = true
 relais-net.workspace = true
+relais-files.workspace = true
 prost.workspace = true
 tokio.workspace = true
 anyhow.workspace = true

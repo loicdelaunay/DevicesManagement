@@ -5,7 +5,14 @@
 //! affichés, actions de l'utilisateur, appairage. Ce qui dépend de la
 //! plateforme (notifications système, démarrage automatique…) passe par [`Hooks`].
 
+mod files;
+mod screen;
+mod sharing;
+
+pub use sharing::{NotificationSharing, SharedApp};
+
 use std::collections::HashSet;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -71,6 +78,47 @@ pub trait Hooks: Send + Sync + 'static {
 
     /// Ouvre l'écran système permettant d'accorder une autorisation.
     fn request_permission(&self, _id: &str) {}
+
+    /// Dossiers partagé et de réception de cet appareil (`None` : valeurs par défaut).
+    fn file_areas(&self) -> (Option<PathBuf>, Option<PathBuf>) {
+        (None, None)
+    }
+
+    /// Dossier où enregistrer les fichiers téléchargés (`None` : dossier de réception).
+    fn downloads_dir(&self) -> Option<PathBuf> {
+        None
+    }
+
+    /// Choisit un fichier à envoyer (boîte de dialogue). `None` : annulé ou indisponible.
+    fn pick_file(&self) -> Option<PathBuf> {
+        None
+    }
+
+    /// La plateforme sait choisir un fichier depuis l'interface.
+    fn can_pick_files(&self) -> bool {
+        false
+    }
+
+    /// Un fichier vient d'être reçu (indexation, notification…).
+    fn on_file_received(&self, _path: &std::path::Path) {}
+
+    /// Lit le texte du presse-papiers.
+    fn read_clipboard(&self) -> Option<String> {
+        None
+    }
+
+    /// Copie un texte dans le presse-papiers.
+    fn set_clipboard(&self, _text: &str) -> Result<()> {
+        anyhow::bail!("presse-papiers indisponible sur cet appareil")
+    }
+
+    /// Partage des notifications de ce téléphone (`None` : sans objet).
+    fn notification_sharing(&self) -> Option<NotificationSharing> {
+        None
+    }
+    fn set_notification_sharing(&self, _enabled: bool) {}
+    fn set_notification_app(&self, _package: &str, _enabled: bool) {}
+    fn set_all_notification_apps(&self, _enabled: bool) {}
 }
 
 /// Autorisation système affichée dans les paramètres (Android).
@@ -89,6 +137,8 @@ pub struct Preferences {
     /// 0 : système, 1 : clair, 2 : sombre.
     pub theme_mode: i32,
     pub desktop_notifications: bool,
+    /// Presse-papiers partagé (désactivé par défaut : il peut contenir des secrets).
+    pub clipboard_sync: bool,
 }
 
 impl Default for Preferences {
@@ -96,6 +146,7 @@ impl Default for Preferences {
         Preferences {
             theme_mode: 0,
             desktop_notifications: true,
+            clipboard_sync: false,
         }
     }
 }
@@ -129,6 +180,15 @@ struct ViewState {
     hidden: HashSet<(String, String)>,
     /// Les événements reçus sont « en direct » (hors rattrapage) : on peut notifier.
     live: bool,
+    /// Fichiers : appareil et dossier affichés.
+    files_target: String,
+    files_path: String,
+    /// Transferts récents (le plus récent en premier).
+    transfers: Vec<relais_core::TransferProgress>,
+    /// Dernier texte du presse-papiers échangé (évite les allers-retours).
+    clipboard_last: Option<String>,
+    /// Filtre de recherche des applications partagées.
+    app_filter: String,
 }
 
 struct Shared {
@@ -139,6 +199,8 @@ struct Shared {
     view: Mutex<ViewState>,
     prefs: Mutex<Preferences>,
     refresh_pending: AtomicBool,
+    /// Gestes vers l'écran du téléphone (session de contrôle en cours).
+    screen_input: Mutex<Option<tokio::sync::mpsc::Sender<relais_proto::InputEvent>>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -162,6 +224,7 @@ pub fn bind(ui: &AppWindow, profile: Profile, runtime: Handle, hooks: Arc<dyn Ho
         view: Mutex::new(ViewState::default()),
         prefs: Mutex::new(prefs.clone()),
         refresh_pending: AtomicBool::new(false),
+        screen_input: Mutex::new(None),
     });
 
     let state = ui.global::<AppState>();
@@ -170,7 +233,12 @@ pub fn bind(ui: &AppWindow, profile: Profile, runtime: Handle, hooks: Arc<dyn Ho
     state.set_desktop_notifications(prefs.desktop_notifications);
     state.set_autostart(shared.hooks.autostart_enabled());
     state.set_mobile(shared.hooks.device_kind() != DeviceKind::Desktop);
+    state.set_clipboard_sync(prefs.clipboard_sync);
+    state.set_can_pick_files(shared.hooks.can_pick_files());
     register_callbacks(ui, &shared);
+    files::register(ui, &shared);
+    screen::register(ui, &shared);
+    sharing::register(ui, &shared);
     refresh_permissions(ui, &shared);
     if state.get_mobile() {
         // Les autorisations changent hors de l'application (écrans système).
@@ -197,9 +265,12 @@ pub fn bind(ui: &AppWindow, profile: Profile, runtime: Handle, hooks: Arc<dyn Ho
 }
 
 fn start_client(ui: &AppWindow, shared: &Arc<Shared>) {
+    let (shared_dir, inbox_dir) = shared.hooks.file_areas();
     let options = ClientOptions {
         app_version: relais_core::app_version().to_owned(),
         platform: shared.hooks.platform().to_owned(),
+        shared_dir,
+        inbox_dir,
     };
     let started = shared
         .hooks
@@ -217,6 +288,12 @@ fn start_client(ui: &AppWindow, shared: &Arc<Shared>) {
     let state = ui.global::<AppState>();
     state.set_paired(true);
     state.set_server_name(config.server_name.into());
+    state.set_downloads_dir(
+        files::downloads_dir(shared, &client)
+            .display()
+            .to_string()
+            .into(),
+    );
     state.set_device_name(config.name.into());
     *lock(&shared.client) = Some(client.clone());
 
@@ -305,8 +382,13 @@ fn handle_client_event(
                 }
             }
         }
+        ClientEvent::Transfer(t) => files::on_transfer(shared, weak, t.clone()),
         ClientEvent::Command(_) if shared.hooks.handles_commands() => {}
         ClientEvent::Command(cmd) => match &cmd.body {
+            Some(command::Body::SetClipboard(c)) => {
+                let outcome = sharing::apply_remote_clipboard(shared, &c.text);
+                let _ = client.report_result(&cmd.id, outcome.map_err(|e| e.to_string()));
+            }
             Some(command::Body::Ring(_)) => {
                 let from = client.state().device_name(&cmd.origin).to_owned();
                 shared.hooks.ring();
@@ -660,6 +742,8 @@ fn refresh(ui: &AppWindow, shared: &Arc<Shared>) {
         app.set_ringing_call(call_item(c));
     }
     app.set_calls(model(calls.into_iter().map(call_item).collect()));
+    drop(view);
+    files::refresh_targets(ui, shared, &state);
 }
 
 // ====================================================================== Actions

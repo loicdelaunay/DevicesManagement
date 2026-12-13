@@ -80,6 +80,11 @@ impl Paths {
     pub fn server_cert(&self) -> PathBuf {
         self.data_dir.join("server.der")
     }
+    /// Espace de fichiers du serveur (visible et alimenté depuis les appareils).
+    pub fn files(&self) -> PathBuf {
+        self.data_dir.join("files")
+    }
+
     pub fn database(&self) -> PathBuf {
         self.data_dir.join("relais.db")
     }

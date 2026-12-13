@@ -58,6 +58,39 @@ export struct CallItem {
     kind: string,
 }
 
+export struct FileItem {
+    name: string,
+    is_dir: bool,
+    // Taille et date lisibles.
+    details: string,
+    // Chemin relatif dans l'espace partagé.
+    path: string,
+}
+
+export struct TargetItem {
+    id: string,
+    name: string,
+    kind: string,
+}
+
+export struct TransferItem {
+    id: string,
+    name: string,
+    // « De Pixel 8 » / « Vers Serveur »
+    peer: string,
+    incoming: bool,
+    progress: float,
+    status: string,
+    finished: bool,
+    failed: bool,
+}
+
+export struct AppShareItem {
+    package: string,
+    name: string,
+    enabled: bool,
+}
+
 export struct PermissionItem {
     id: string,
     title: string,
@@ -105,6 +138,36 @@ export global AppState {
     in property <string> pairing_link;
     in-out property <bool> pairing_link_visible;
 
+    // Fichiers
+    in property <[TargetItem]> file_targets;
+    in-out property <string> files_target;
+    in property <string> files_target_name;
+    in property <string> files_path;
+    in property <[FileItem]> files;
+    in property <bool> files_loading;
+    in property <string> files_error;
+    in property <[TransferItem]> transfers;
+    in property <string> downloads_dir;
+    in property <bool> can_pick_files: true;
+
+    // Contrôle à distance (écran du téléphone)
+    in property <image> screen_image;
+    in property <bool> screen_active;
+    in property <bool> screen_has_frame;
+    in property <string> screen_status;
+    // Largeur / hauteur des images reçues.
+    in property <float> screen_aspect: 0.45;
+
+    // Presse-papiers partagé
+    in-out property <bool> clipboard_sync;
+
+    // Notifications partagées (téléphone)
+    in property <bool> notification_sharing_available;
+    in-out property <bool> notification_sharing: true;
+    in property <[AppShareItem]> notification_apps;
+    in property <int> notification_apps_enabled;
+    in property <int> notification_apps_total;
+
     // Message éphémère (snackbar).
     in-out property <string> toast;
 
@@ -130,5 +193,29 @@ export global AppState {
     callback set_desktop_notifications(enabled: bool);
     callback unpair();
     callback request_permission(id: string);
+
+    callback files_select_target(id: string);
+    callback files_open(path: string);
+    callback files_up();
+    callback files_refresh();
+    callback files_download(path: string);
+    callback files_upload();
+
+    callback screen_start();
+    callback screen_stop();
+    callback screen_tap(x: float, y: float);
+    callback screen_long_press(x: float, y: float);
+    callback screen_swipe(x1: float, y1: float, x2: float, y2: float, duration_ms: int);
+    callback screen_action(action: string);
+    callback screen_text(text: string);
+
+    callback set_clipboard_sync(enabled: bool);
+    callback send_clipboard();
+
+    callback set_notification_sharing(enabled: bool);
+    callback set_notification_app(package: string, enabled: bool);
+    callback set_all_notification_apps(enabled: bool);
+    callback filter_notification_apps(text: string);
+    callback open_notification_apps();
     callback add_device();
 }

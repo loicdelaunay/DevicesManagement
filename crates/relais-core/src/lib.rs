@@ -13,7 +13,10 @@ pub mod pairing;
 pub mod profile;
 pub mod state;
 
-pub use client::{Client, ClientEvent, ClientOptions, ConnectionState};
+pub use client::{
+    Client, ClientEvent, ClientOptions, ConnectionState, ScreenViewer, TransferProgress,
+    ViewerEvent,
+};
 pub use pairing::{PairingOutcome, pair};
 pub use profile::{DeviceConfig, Profile};
 pub use relais_proto as proto;

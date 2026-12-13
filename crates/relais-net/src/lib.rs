@@ -21,7 +21,7 @@ use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, Serve
 use rustls::server::WebPkiClientVerifier;
 use rustls::{DigitallySignedStruct, RootCertStore, SignatureScheme};
 
-pub use quinn::{Connection, Endpoint, VarInt};
+pub use quinn::{Connection, Endpoint, RecvStream, SendStream, VarInt};
 
 /// Intervalle des paquets de maintien de connexion (traversée des NAT, détection de coupure).
 pub const KEEP_ALIVE: Duration = Duration::from_secs(20);

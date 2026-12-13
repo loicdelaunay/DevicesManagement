@@ -1,0 +1,252 @@
+import {
+    MaterialPalette, MaterialTypography, MaterialText, Icon, FilledButton, TonalButton, IconButton,
+    TextField, CircularProgressIndicator, OutlinedCard,
+} from "@material";
+import { AppState } from "../state.slint";
+import { AppIcons } from "../icons.slint";
+import { PageHeader, EmptyState } from "../widgets.slint";
+
+// Écran du téléphone : affichage et gestes (clic = appui, glisser = balayage,
+// appui long, molette = défilement).
+component PhoneScreen {
+    property <length> frame_width: min(root.width, root.height * AppState.screen_aspect);
+    property <length> frame_height: self.frame_width / AppState.screen_aspect;
+    property <length> frame_x: (root.width - self.frame_width) / 2;
+    property <length> frame_y: (root.height - self.frame_height) / 2;
+    property <length> down_x;
+    property <length> down_y;
+    property <bool> long_sent;
+
+    function nx(px: length) -> float {
+        return clamp((px - root.frame_x) / root.frame_width, 0, 1);
+    }
+    function ny(py: length) -> float {
+        return clamp((py - root.frame_y) / root.frame_height, 0, 1);
+    }
+
+    Rectangle {
+        x: root.frame_x - 6px;
+        y: root.frame_y - 6px;
+        width: root.frame_width + 12px;
+        height: root.frame_height + 12px;
+        border_radius: 28px;
+        background: #1b1b1f;
+    }
+    Rectangle {
+        x: root.frame_x;
+        y: root.frame_y;
+        width: root.frame_width;
+        height: root.frame_height;
+        border_radius: 22px;
+        clip: true;
+        background: black;
+        Image {
+            width: parent.width;
+            height: parent.height;
+            source: AppState.screen_image;
+            image_fit: fill;
+        }
+    }
+
+    long_press_timer := Timer {
+        interval: 600ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.long_sent = true;
+            AppState.screen_long_press(root.nx(root.down_x), root.ny(root.down_y));
+        }
+    }
+
+    touch := TouchArea {
+        x: root.frame_x;
+        y: root.frame_y;
+        width: root.frame_width;
+        height: root.frame_height;
+        mouse_cursor: crosshair;
+        pointer_event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                root.down_x = self.mouse_x + root.frame_x;
+                root.down_y = self.mouse_y + root.frame_y;
+                root.long_sent = false;
+                long_press_timer.running = true;
+            }
+            if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
+                long_press_timer.running = false;
+                if !root.long_sent {
+                    let ux = self.mouse_x + root.frame_x;
+                    let uy = self.mouse_y + root.frame_y;
+                    if abs(ux - root.down_x) < 8px && abs(uy - root.down_y) < 8px {
+                        AppState.screen_tap(root.nx(ux), root.ny(uy));
+                    } else {
+                        AppState.screen_swipe(root.nx(root.down_x), root.ny(root.down_y), root.nx(ux), root.ny(uy), 250);
+                    }
+                }
+            }
+        }
+        moved => {
+            if abs(self.mouse_x + root.frame_x - root.down_x) > 8px || abs(self.mouse_y + root.frame_y - root.down_y) > 8px {
+                long_press_timer.running = false;
+            }
+        }
+        scroll_event(event) => {
+            // Molette : balayage vertical au centre de l'écran.
+            let delta = clamp(event.delta_y / root.frame_height, -0.4, 0.4);
+            AppState.screen_swipe(0.5, 0.5, 0.5, clamp(0.5 + delta, 0.05, 0.95), 200);
+            return EventResult.accept;
+        }
+    }
+}
+
+export component ControlView {
+    VerticalLayout {
+        PageHeader {
+            title: "Contrôle à distance";
+            subtitle: AppState.phone_id == "" ? "Aucun téléphone appairé" : AppState.phone_name;
+            if AppState.screen_active : VerticalLayout {
+                alignment: center;
+                TonalButton {
+                    text: "Arrêter";
+                    icon: AppIcons.stop_circle;
+                    clicked => {
+                        AppState.screen_stop();
+                    }
+                }
+            }
+        }
+
+        if !AppState.screen_active : EmptyState {
+            vertical_stretch: 1;
+            icon: AppIcons.screen_share;
+            title: "Piloter le téléphone";
+            text: AppState.screen_status != "" ? AppState.screen_status : "Affichez l'écran du téléphone et contrôlez-le à la souris et au clavier. Le téléphone demande votre accord à chaque session ; le service d'accessibilité Relais doit être activé pour les gestes.";
+            HorizontalLayout {
+                alignment: center;
+                FilledButton {
+                    text: "Démarrer";
+                    icon: AppIcons.play_arrow;
+                    enabled: AppState.phone_id != "" && AppState.phone_online;
+                    clicked => {
+                        AppState.screen_start();
+                    }
+                }
+            }
+        }
+
+        if AppState.screen_active : HorizontalLayout {
+            vertical_stretch: 1;
+            padding: 16px;
+            spacing: 16px;
+
+            Rectangle {
+                horizontal_stretch: 1;
+                if AppState.screen_has_frame : PhoneScreen {
+                    width: parent.width;
+                    height: parent.height;
+                }
+                if !AppState.screen_has_frame : VerticalLayout {
+                    alignment: center;
+                    spacing: 16px;
+                    HorizontalLayout {
+                        alignment: center;
+                        CircularProgressIndicator {
+                            width: 48px;
+                            height: 48px;
+                            indeterminate: true;
+                        }
+                    }
+                    MaterialText {
+                        horizontal_alignment: center;
+                        text: "Acceptez le partage d'écran sur le téléphone…";
+                        style: MaterialTypography.body_large;
+                        color: MaterialPalette.on_surface_variant;
+                    }
+                }
+            }
+
+            // Commandes
+            VerticalLayout {
+                width: 260px;
+                spacing: 12px;
+                alignment: start;
+                OutlinedCard {
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 8px;
+                        MaterialText {
+                            text: "Navigation";
+                            style: MaterialTypography.title_small;
+                            color: MaterialPalette.on_surface;
+                        }
+                        HorizontalLayout {
+                            alignment: space_around;
+                            IconButton {
+                                icon: AppIcons.arrow_back;
+                                tooltip: "Retour";
+                                clicked => {
+                                    AppState.screen_action("back");
+                                }
+                            }
+                            IconButton {
+                                icon: AppIcons.home;
+                                tooltip: "Accueil";
+                                clicked => {
+                                    AppState.screen_action("home");
+                                }
+                            }
+                            IconButton {
+                                icon: AppIcons.crop_square;
+                                tooltip: "Applications récentes";
+                                clicked => {
+                                    AppState.screen_action("recents");
+                                }
+                            }
+                            IconButton {
+                                icon: AppIcons.notifications;
+                                tooltip: "Volet des notifications";
+                                clicked => {
+                                    AppState.screen_action("notifications");
+                                }
+                            }
+                        }
+                    }
+                }
+                OutlinedCard {
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 8px;
+                        MaterialText {
+                            text: "Saisie";
+                            style: MaterialTypography.title_small;
+                            color: MaterialPalette.on_surface;
+                        }
+                        text := TextField {
+                            placeholder_text: "Texte à taper";
+                            leading_icon: AppIcons.keyboard;
+                            accepted(value) => {
+                                if value != "" {
+                                    AppState.screen_text(value);
+                                    text.text = "";
+                                }
+                            }
+                        }
+                        MaterialText {
+                            text: "Entrée envoie le texte dans le champ actif du téléphone.";
+                            wrap: word_wrap;
+                            overflow: clip;
+                            style: MaterialTypography.body_small;
+                            color: MaterialPalette.on_surface_variant;
+                        }
+                    }
+                }
+                MaterialText {
+                    text: "Clic : appui · glisser : balayage · maintenir : appui long · molette : défiler.";
+                    wrap: word_wrap;
+                    overflow: clip;
+                    style: MaterialTypography.body_small;
+                    color: MaterialPalette.on_surface_variant;
+                }
+            }
+        }
+    }
+}

@@ -9,7 +9,12 @@
 //! de séquence `n` tel que tous les événements jusqu'à `n` ont été reçus. Il
 //! l'envoie dans `Hello` ; le serveur renvoie tout ce qui suit.
 
-use std::collections::HashSet;
+mod tunnels;
+
+pub use tunnels::{ScreenViewer, TransferProgress, ViewerEvent};
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -32,6 +37,12 @@ use crate::state::State;
 pub struct ClientOptions {
     pub app_version: String,
     pub platform: String,
+    /// Dossier que les autres appareils peuvent parcourir et télécharger
+    /// (`None` : rien n'est partagé).
+    pub shared_dir: Option<PathBuf>,
+    /// Dossier où arrivent les fichiers envoyés par les autres appareils
+    /// (par défaut `inbox/` dans le dossier de l'appareil).
+    pub inbox_dir: Option<PathBuf>,
 }
 
 impl Default for ClientOptions {
@@ -39,6 +50,8 @@ impl Default for ClientOptions {
         ClientOptions {
             app_version: crate::app_version().to_owned(),
             platform: std::env::consts::OS.to_owned(),
+            shared_dir: None,
+            inbox_dir: None,
         }
     }
 }
@@ -73,6 +86,25 @@ pub enum ClientEvent {
     CommandResult(CommandResult),
     /// Rattrapage terminé après une (re)connexion.
     Synced,
+    /// Progression ou fin d'un transfert de fichier (envoi ou réception).
+    Transfer(TransferProgress),
+    /// Un appareil demande à voir l'écran de celui-ci : envoyer les images avec
+    /// [`Client::push_screen_frame`], ou refuser avec [`Client::reject_screen`].
+    ScreenRequested {
+        session_id: String,
+        from: String,
+        max_width: u32,
+        fps: u32,
+    },
+    /// Geste ou saisie envoyé par l'appareil qui regarde l'écran.
+    ScreenInput {
+        session_id: String,
+        input: relais_proto::InputEvent,
+    },
+    /// La session d'écran est terminée (fermée par l'un ou l'autre côté).
+    ScreenStopped {
+        session_id: String,
+    },
 }
 
 enum Request {
@@ -107,6 +139,12 @@ struct Inner {
     last_status: Mutex<Option<DeviceStatus>>,
     /// Passe à `true` à l'arrêt : interrompt aussi une tentative de connexion en cours.
     stopping: watch::Sender<bool>,
+    /// Connexion QUIC en cours (pour ouvrir des tunnels).
+    link: Mutex<Option<relais_net::Connection>>,
+    /// Dossiers partagé et de réception.
+    files: Mutex<tunnels::FileSettings>,
+    /// Sessions d'écran servies par cet appareil : identifiant → file des images.
+    screens: Mutex<HashMap<String, mpsc::Sender<tunnels::ScreenOut>>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -203,6 +241,13 @@ impl Client {
         }
 
         let (events, _) = broadcast::channel(1024);
+        let files = tunnels::FileSettings {
+            shared: options.shared_dir.clone(),
+            inbox: options
+                .inbox_dir
+                .clone()
+                .unwrap_or_else(|| profile.dir().join("inbox")),
+        };
         let inner = Arc::new(Inner {
             config,
             options,
@@ -214,6 +259,9 @@ impl Client {
             in_flight: Mutex::new(HashSet::new()),
             last_status: Mutex::new(None),
             stopping: watch::channel(false).0,
+            link: Mutex::new(None),
+            files: Mutex::new(files),
+            screens: Mutex::new(HashMap::new()),
         });
         let (requests, rx) = mpsc::unbounded_channel();
         let task = tokio::spawn(run(inner.clone(), rx));
@@ -467,6 +515,18 @@ async fn session(
         .await?;
     let (mut writer, mut reader) = stream.split();
 
+    // Tunnels entrants (fichiers, écran) ouverts par d'autres appareils via le serveur.
+    *lock(&inner.link) = Some(conn.connection.clone());
+    let tunnel_acceptor = {
+        let inner = inner.clone();
+        let connection = conn.connection.clone();
+        tokio::spawn(async move {
+            while let Ok((send, recv)) = connection.accept_bi().await {
+                tokio::spawn(tunnels::serve_incoming(inner.clone(), send, recv));
+            }
+        })
+    };
+
     let (in_tx, mut in_rx) = mpsc::channel::<Result<Frame>>(256);
     let reader_task = tokio::spawn(async move {
         loop {
@@ -532,6 +592,8 @@ async fn session(
         }
     };
     reader_task.abort();
+    tunnel_acceptor.abort();
+    *lock(&inner.link) = None;
     Ok(end)
 }
 

@@ -187,7 +187,13 @@ message Command {
     CallControl call_control = 14;
     Dial dial = 15;
     RingDevice ring = 16;
+    SetClipboard set_clipboard = 17;
   }
+}
+
+// Copie un texte dans le presse-papiers de l'appareil cible.
+message SetClipboard {
+  string text = 1;
 }
 
 message SendSms {
@@ -271,6 +277,107 @@ message CreatePairingLink {
 message PairingLink {
   string uri = 1;
   int64 expires_ms = 2;
+}
+
+// ---------------------------------------------------------------- Tunnels
+// Flux QUIC dédiés (fichiers, écran) ouverts par un appareil vers un autre
+// et relayés tels quels par le serveur. Chaque tunnel commence par un
+// TunnelOpen (préfixé par sa longueur), puis suit le format propre à son type :
+//
+//   fs.list  : → TunnelOpen{path}            ← TunnelReply{listing}
+//   fs.fetch : → TunnelOpen{path}            ← TunnelReply{size,name} puis octets
+//   fs.push  : → TunnelOpen{name,size} + octets   ← TunnelReply{name}
+//   screen   : → TunnelOpen{max_width,fps}   ← TunnelMessage{reply|frame}…
+//              → TunnelMessage{input}…  (fermeture d'un côté = fin de session)
+
+message TunnelOpen {
+  string tunnel_id = 1;
+  // Appareil à l'origine du tunnel : imposé par le serveur.
+  string origin = 2;
+  string target = 3;
+  // "fs.list", "fs.fetch", "fs.push", "screen"
+  string kind = 4;
+  // Chemin relatif à l'espace partagé de la cible (fs.list, fs.fetch).
+  string path = 5;
+  // Nom et taille du fichier envoyé (fs.push).
+  string name = 6;
+  uint64 size = 7;
+  // Session d'écran : largeur maximale et images par seconde souhaitées.
+  uint32 max_width = 8;
+  uint32 fps = 9;
+}
+
+message FileEntry {
+  string name = 1;
+  bool is_dir = 2;
+  uint64 size = 3;
+  int64 modified_ms = 4;
+}
+
+message DirectoryListing {
+  string path = 1;
+  repeated FileEntry entries = 2;
+}
+
+message TunnelReply {
+  bool ok = 1;
+  string error = 2;
+  uint64 size = 3;
+  string name = 4;
+  DirectoryListing listing = 5;
+}
+
+message ScreenFrame {
+  bytes jpeg = 1;
+  uint32 width = 2;
+  uint32 height = 3;
+  int64 timestamp_ms = 4;
+}
+
+enum GlobalAction {
+  GLOBAL_ACTION_UNSPECIFIED = 0;
+  GLOBAL_ACTION_BACK = 1;
+  GLOBAL_ACTION_HOME = 2;
+  GLOBAL_ACTION_RECENTS = 3;
+  GLOBAL_ACTION_NOTIFICATIONS = 4;
+  GLOBAL_ACTION_LOCK_SCREEN = 5;
+}
+
+// Coordonnées normalisées entre 0 et 1 (relatives à l'image transmise).
+message InputEvent {
+  oneof kind {
+    Tap tap = 1;
+    Swipe swipe = 2;
+    LongPress long_press = 3;
+    GlobalAction global = 4;
+    string text = 5;
+  }
+}
+
+message Tap {
+  float x = 1;
+  float y = 2;
+}
+
+message LongPress {
+  float x = 1;
+  float y = 2;
+}
+
+message Swipe {
+  float x1 = 1;
+  float y1 = 2;
+  float x2 = 3;
+  float y2 = 4;
+  uint32 duration_ms = 5;
+}
+
+message TunnelMessage {
+  oneof body {
+    TunnelReply reply = 1;
+    ScreenFrame frame = 2;
+    InputEvent input = 3;
+  }
 }
 
 // ---------------------------------------------------------------- Trame
