@@ -1,0 +1,65 @@
+# Vérification continue : formatage, lint, tests, et compilation de l'application
+# desktop sur Windows et macOS. La publication des versions (release.yml) sera
+# ajoutée une fois toutes les plateformes prêtes.
+name: CI
+
+on:
+  push:
+    branches: [main, "claude/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: Format, clippy et tests (Linux)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Formatage
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests (dont bout en bout serveur ↔ clients)
+        run: cargo test --workspace
+
+  desktop:
+    name: Application desktop (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Compilation
+        run: cargo build -p relais-desktop -p relais-cli
+      - name: Tests du moteur client
+        run: cargo test -p relais-core -p relais-store -p relais-crypto -p relais-proto
+
+  server-image:
+    name: Image Docker du serveur
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Construction de l'image
+        run: docker build -f deploy/Dockerfile -t relais-server:ci .
+      - name: Essai de l'image
+        run: |
+          docker run --rm -v relais-ci:/var/lib/relais relais-server:ci init --public-address 127.0.0.1:4433
+          docker run --rm -v relais-ci:/var/lib/relais relais-server:ci status

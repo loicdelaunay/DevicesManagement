@@ -1,0 +1,156 @@
+// Petits composants partagés, construits sur les Material 3 Components de Slint.
+
+import {
+    MaterialPalette, MaterialTypography, MaterialStyleMetrics, MaterialText, Icon,
+} from "@material";
+import { AppIcons } from "icons.slint";
+
+// Titre de page.
+export component PageHeader inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> subtitle;
+    padding_left: 24px;
+    padding_right: 24px;
+    padding_top: 20px;
+    padding_bottom: 12px;
+    spacing: 12px;
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 2px;
+        MaterialText {
+            text: root.title;
+            style: MaterialTypography.headline_small;
+            color: MaterialPalette.on_surface;
+        }
+        if root.subtitle != "" : MaterialText {
+            text: root.subtitle;
+            style: MaterialTypography.body_medium;
+            color: MaterialPalette.on_surface_variant;
+        }
+    }
+    Rectangle { horizontal_stretch: 1; }
+    @children
+}
+
+// Pastille d'état de connexion.
+export component ConnectionChip {
+    in property <string> state;
+    property <color> dot: state == "connected" ? #2e7d32 : state == "connecting" ? #f9a825 : MaterialPalette.error;
+    property <string> label: state == "connected" ? "Connecté" : state == "connecting" ? "Connexion…" : state == "revoked" ? "Révoqué" : "Hors ligne";
+    height: 32px;
+    width: chip_layout.preferred_width;
+    horizontal_stretch: 0;
+
+    Rectangle {
+        border_radius: 8px;
+        border_width: 1px;
+        border_color: MaterialPalette.outline_variant;
+        background: MaterialPalette.surface_container_low;
+    }
+    chip_layout := HorizontalLayout {
+        padding_left: 12px;
+        padding_right: 14px;
+        spacing: 8px;
+        alignment: center;
+        Rectangle {
+            y: (parent.height - self.height) / 2;
+            width: 8px;
+            height: 8px;
+            border_radius: 4px;
+            background: root.dot;
+        }
+        MaterialText {
+            vertical_alignment: center;
+            text: root.label;
+            style: MaterialTypography.label_large;
+            color: MaterialPalette.on_surface_variant;
+        }
+    }
+}
+
+// Avatar rond avec initiales.
+export component InitialsAvatar {
+    in property <string> text;
+    in property <color> background: MaterialPalette.primary_container;
+    in property <color> foreground: MaterialPalette.on_primary_container;
+    in property <image> icon;
+    width: 40px;
+    height: self.width;
+
+    Rectangle {
+        border_radius: self.width / 2;
+        background: root.background;
+    }
+    if root.icon.width > 0 : Icon {
+        width: root.width * 0.55;
+        source: root.icon;
+        colorize: root.foreground;
+    }
+    if root.icon.width == 0 : MaterialText {
+        text: root.text;
+        horizontal_alignment: center;
+        vertical_alignment: center;
+        style: MaterialTypography.title_medium;
+        color: root.foreground;
+    }
+}
+
+// Surface arrondie (conteneur de section).
+export component Surface inherits Rectangle {
+    in property <length> inner_padding: 16px;
+    border_radius: 16px;
+    background: MaterialPalette.surface_container_low;
+}
+
+// État vide : icône, titre, explication.
+export component EmptyState inherits VerticalLayout {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> text;
+    alignment: center;
+    spacing: 12px;
+    padding: 32px;
+
+    HorizontalLayout {
+        alignment: center;
+        InitialsAvatar {
+            width: 72px;
+            icon: root.icon;
+            background: MaterialPalette.secondary_container;
+            foreground: MaterialPalette.on_secondary_container;
+        }
+    }
+    MaterialText {
+        text: root.title;
+        horizontal_alignment: center;
+        style: MaterialTypography.title_large;
+        color: MaterialPalette.on_surface;
+    }
+    MaterialText {
+        text: root.text;
+        horizontal_alignment: center;
+        wrap: word_wrap;
+        overflow: clip;
+        style: MaterialTypography.body_medium;
+        color: MaterialPalette.on_surface_variant;
+    }
+    @children
+}
+
+// Fonctions utilitaires.
+export global Helpers {
+    // Icône d'appareil selon son type.
+    public pure function device_icon(kind: string) -> image {
+        if kind == "phone" {
+            return AppIcons.mobile;
+        }
+        if kind == "tablet" {
+            return AppIcons.tablet_android;
+        }
+        if kind == "server" {
+            return AppIcons.dns;
+        }
+        return AppIcons.computer;
+    }
+}

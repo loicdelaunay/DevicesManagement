@@ -1,0 +1,43 @@
+# Service systemd du serveur Relais.
+#
+# Installation :
+#   sudo useradd --system --home-dir /var/lib/relais --shell /usr/sbin/nologin relais
+#   sudo install -m 755 relaisd /usr/bin/relaisd
+#   sudo install -m 644 relaisd.service /etc/systemd/system/
+#   sudo -u relais RELAIS_DATA_DIR=/var/lib/relais relaisd init --public-address mon.domaine.fr:4433
+#   sudo systemctl enable --now relaisd
+#   sudo -u relais RELAIS_DATA_DIR=/var/lib/relais relaisd pair
+
+[Unit]
+Description=Relais : serveur de synchronisation téléphone / ordinateurs
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=relais
+Group=relais
+Environment=RELAIS_DATA_DIR=/var/lib/relais
+ExecStart=/usr/bin/relaisd run
+Restart=on-failure
+RestartSec=5
+StateDirectory=relais
+StateDirectoryMode=0700
+
+# Durcissement
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

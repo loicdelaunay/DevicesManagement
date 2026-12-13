@@ -1,0 +1,21 @@
+import { MaterialPalette } from "@material";
+import { EmptyState, PageHeader } from "../widgets.slint";
+
+// Page d'une fonctionnalité prévue dans une phase ultérieure.
+export component PlaceholderView {
+    in property <string> title;
+    in property <image> icon;
+    in property <string> text;
+
+    VerticalLayout {
+        PageHeader {
+            title: root.title;
+        }
+        EmptyState {
+            vertical_stretch: 1;
+            icon: root.icon;
+            title: "Bientôt disponible";
+            text: root.text;
+        }
+    }
+}

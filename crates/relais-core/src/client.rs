@@ -1,0 +1,633 @@
+//! Connexion permanente d'un appareil au serveur.
+//!
+//! Le [`Client`] tourne dans une tâche tokio : il se reconnecte seul (délai
+//! exponentiel), rattrape les événements manqués, envoie la boîte d'envoi
+//! persistante (événements et commandes émis hors ligne) et diffuse des
+//! [`ClientEvent`] à l'interface.
+//!
+//! Synchronisation : le client mémorise un « filigrane », le plus grand numéro
+//! de séquence `n` tel que tous les événements jusqu'à `n` ont été reçus. Il
+//! l'envoie dans `Hello` ; le serveur renvoie tout ce qui suit.
+
+use std::collections::HashSet;
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, Result, anyhow, bail};
+use prost::Message;
+use relais_net::{ClientConnection, ClientTls, FrameWriter, FramedStream};
+use relais_proto::{
+    Command, CommandResult, DeviceStatus, Event, Frame, Hello, PROTOCOL_VERSION, RenameDevice,
+    RevokeDevice, command, error_code, event, frame, new_id, now_ms,
+};
+use relais_store::ClientStore;
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::task::JoinHandle;
+
+use crate::profile::{DeviceConfig, Profile};
+use crate::state::State;
+
+/// Paramètres de démarrage.
+#[derive(Debug, Clone)]
+pub struct ClientOptions {
+    pub app_version: String,
+    pub platform: String,
+}
+
+impl Default for ClientOptions {
+    fn default() -> Self {
+        ClientOptions {
+            app_version: crate::app_version().to_owned(),
+            platform: std::env::consts::OS.to_owned(),
+        }
+    }
+}
+
+/// État de la connexion au serveur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConnectionState {
+    Connecting,
+    /// Connecté et synchronisé.
+    Connected,
+    Disconnected,
+    /// L'appareil a été révoqué : plus de reconnexion.
+    Revoked,
+}
+
+/// Notifications émises vers l'interface.
+#[derive(Debug, Clone)]
+pub enum ClientEvent {
+    Connection(ConnectionState),
+    /// La liste des appareils (ou leur état) a changé.
+    DevicesChanged,
+    /// Nouvel événement synchronisé (déjà appliqué à l'état).
+    Event(Event),
+    /// Commande à exécuter par cet appareil ; répondre avec [`Client::report_result`].
+    Command(Command),
+    /// Le serveur a pris en charge une commande envoyée par cet appareil.
+    CommandAck {
+        command_id: String,
+        delivered: bool,
+    },
+    /// Résultat d'une commande envoyée par cet appareil.
+    CommandResult(CommandResult),
+    /// Rattrapage terminé après une (re)connexion.
+    Synced,
+}
+
+enum Request {
+    Flush,
+    Status,
+    Result(CommandResult),
+    Admin(Frame, oneshot::Sender<Result<()>>),
+    Wake,
+    Shutdown,
+}
+
+enum SessionEnd {
+    Shutdown,
+    Revoked,
+    Lost,
+    /// Reconnexion immédiate pour une synchronisation complète.
+    Resync,
+}
+
+const WATERMARK_KEY: &str = "sync_watermark";
+
+struct Inner {
+    config: DeviceConfig,
+    options: ClientOptions,
+    profile: Profile,
+    store: ClientStore,
+    state: Mutex<State>,
+    connection: Mutex<ConnectionState>,
+    events: broadcast::Sender<ClientEvent>,
+    in_flight: Mutex<HashSet<String>>,
+    last_status: Mutex<Option<DeviceStatus>>,
+    /// Passe à `true` à l'arrêt : interrompt aussi une tentative de connexion en cours.
+    stopping: watch::Sender<bool>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Inner {
+    fn emit(&self, event: ClientEvent) {
+        let _ = self.events.send(event);
+    }
+
+    fn set_connection(&self, state: ConnectionState) {
+        let changed = {
+            let mut current = lock(&self.connection);
+            let changed = *current != state;
+            *current = state;
+            changed
+        };
+        if changed {
+            self.emit(ClientEvent::Connection(state));
+        }
+    }
+
+    fn watermark(&self) -> u64 {
+        self.store
+            .get(WATERMARK_KEY)
+            .ok()
+            .flatten()
+            .and_then(|v| v.try_into().ok().map(u64::from_be_bytes))
+            .unwrap_or(0)
+    }
+
+    fn set_watermark(&self, value: u64) -> Result<()> {
+        self.store.set(WATERMARK_KEY, &value.to_be_bytes())
+    }
+
+    /// Avance le filigrane tant que les événements suivants sont présents.
+    fn advance_watermark(&self) -> Result<()> {
+        let mut wm = self.watermark();
+        let start = wm;
+        while self.store.has_event(wm + 1)? {
+            wm += 1;
+        }
+        if wm != start {
+            self.set_watermark(wm)?;
+        }
+        Ok(())
+    }
+
+    /// Enregistre et applique un événement reçu. Renvoie `true` s'il était nouveau.
+    fn record_event(&self, event: Event) -> Result<bool> {
+        if event.seq == 0 {
+            bail!("événement sans numéro de séquence");
+        }
+        let fresh = self.store.insert_event(event.seq, &event.encode_to_vec())?;
+        self.advance_watermark()?;
+        if fresh {
+            lock(&self.state).apply(&event);
+            self.emit(ClientEvent::Event(event));
+        }
+        Ok(fresh)
+    }
+
+    fn enqueue(&self, id: &str, frame: &Frame) -> Result<()> {
+        self.store.outbox_push(id, now_ms(), &frame.encode_to_vec())
+    }
+}
+
+/// Client connecté au serveur Relais.
+pub struct Client {
+    inner: Arc<Inner>,
+    requests: mpsc::UnboundedSender<Request>,
+    task: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Client {
+    /// Démarre le client d'un appareil appairé. Doit être appelé depuis un runtime tokio.
+    pub fn start(profile: Profile, options: ClientOptions) -> Result<Client> {
+        let config = profile.load_config()?;
+        let store = ClientStore::open(&profile.database_path())?;
+
+        // Reconstruit l'état depuis le cache local.
+        let mut state = State {
+            device_id: config.device_id.clone(),
+            ..Default::default()
+        };
+        for stored in store.events()? {
+            match Event::decode(stored.payload.as_slice()) {
+                Ok(event) => {
+                    state.apply(&event);
+                }
+                Err(e) => tracing::warn!("événement {} illisible : {e}", stored.seq),
+            }
+        }
+
+        let (events, _) = broadcast::channel(1024);
+        let inner = Arc::new(Inner {
+            config,
+            options,
+            profile,
+            store,
+            state: Mutex::new(state),
+            connection: Mutex::new(ConnectionState::Disconnected),
+            events,
+            in_flight: Mutex::new(HashSet::new()),
+            last_status: Mutex::new(None),
+            stopping: watch::channel(false).0,
+        });
+        let (requests, rx) = mpsc::unbounded_channel();
+        let task = tokio::spawn(run(inner.clone(), rx));
+        Ok(Client {
+            inner,
+            requests,
+            task: Mutex::new(Some(task)),
+        })
+    }
+
+    /// Configuration de l'appareil.
+    pub fn config(&self) -> &DeviceConfig {
+        &self.inner.config
+    }
+
+    /// Abonnement aux notifications du client.
+    pub fn subscribe(&self) -> broadcast::Receiver<ClientEvent> {
+        self.inner.events.subscribe()
+    }
+
+    /// Accès à l'état courant (verrou court : ne pas le garder pendant un `await`).
+    pub fn state(&self) -> MutexGuard<'_, State> {
+        lock(&self.inner.state)
+    }
+
+    pub fn connection_state(&self) -> ConnectionState {
+        *lock(&self.inner.connection)
+    }
+
+    /// Publie un événement (notification, SMS, appel…). Il est conservé dans
+    /// la boîte d'envoi jusqu'à l'accusé de réception du serveur.
+    pub fn publish(&self, body: event::Body) -> Result<String> {
+        let id = new_id();
+        let event = Event {
+            id: id.clone(),
+            origin: self.inner.config.device_id.clone(),
+            timestamp_ms: now_ms(),
+            seq: 0,
+            body: Some(body),
+        };
+        self.inner
+            .enqueue(&id, &Frame::new(frame::Body::Event(event)))?;
+        let _ = self.requests.send(Request::Flush);
+        Ok(id)
+    }
+
+    /// Envoie une commande à un autre appareil (mise en file s'il est hors ligne).
+    pub fn send_command(&self, target: &str, body: command::Body) -> Result<String> {
+        let id = new_id();
+        let command = Command {
+            id: id.clone(),
+            origin: self.inner.config.device_id.clone(),
+            target: target.to_owned(),
+            timestamp_ms: now_ms(),
+            body: Some(body),
+        };
+        self.inner
+            .enqueue(&id, &Frame::new(frame::Body::Command(command)))?;
+        let _ = self.requests.send(Request::Flush);
+        Ok(id)
+    }
+
+    /// Transmet le résultat d'une commande reçue via [`ClientEvent::Command`].
+    pub fn report_result(&self, command_id: &str, outcome: Result<(), String>) -> Result<()> {
+        let result = CommandResult {
+            command_id: command_id.to_owned(),
+            ok: outcome.is_ok(),
+            error: outcome.err().unwrap_or_default(),
+            executor: self.inner.config.device_id.clone(),
+        };
+        self.inner
+            .store
+            .record_executed_command(command_id, now_ms(), &result.encode_to_vec())?;
+        lock(&self.inner.in_flight).remove(command_id);
+        let _ = self.requests.send(Request::Result(result));
+        Ok(())
+    }
+
+    /// Met à jour l'état de l'appareil (batterie, réseau…), renvoyé à chaque connexion.
+    pub fn update_status(&self, mut status: DeviceStatus) {
+        status.updated_ms = now_ms();
+        *lock(&self.inner.last_status) = Some(status);
+        let _ = self.requests.send(Request::Status);
+    }
+
+    /// Renomme un appareil de la flotte (connexion requise).
+    pub async fn rename_device(&self, device_id: &str, name: &str) -> Result<()> {
+        self.admin(Frame::new(frame::Body::RenameDevice(RenameDevice {
+            device_id: device_id.to_owned(),
+            name: name.to_owned(),
+        })))
+        .await
+    }
+
+    /// Révoque un appareil de la flotte (connexion requise).
+    pub async fn revoke_device(&self, device_id: &str) -> Result<()> {
+        self.admin(Frame::new(frame::Body::RevokeDevice(RevokeDevice {
+            device_id: device_id.to_owned(),
+        })))
+        .await
+    }
+
+    async fn admin(&self, frame: Frame) -> Result<()> {
+        let (tx, rx) = oneshot::channel();
+        self.requests
+            .send(Request::Admin(frame, tx))
+            .map_err(|_| anyhow!("client arrêté"))?;
+        rx.await.map_err(|_| anyhow!("client arrêté"))?
+    }
+
+    /// Demande une reconnexion immédiate (changement de réseau, sortie de veille…).
+    pub fn wake(&self) {
+        let _ = self.requests.send(Request::Wake);
+    }
+
+    /// Arrête le client et attend la fin de sa tâche.
+    pub async fn shutdown(&self) {
+        self.inner.stopping.send_replace(true);
+        let _ = self.requests.send(Request::Shutdown);
+        let task = lock(&self.task).take();
+        if let Some(task) = task {
+            let _ = task.await;
+        }
+    }
+
+    /// Profil (dossier de données) de l'appareil.
+    pub fn profile(&self) -> &Profile {
+        &self.inner.profile
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.inner.stopping.send_replace(true);
+        let _ = self.requests.send(Request::Shutdown);
+    }
+}
+
+async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Request>) {
+    let mut backoff = Duration::from_secs(1);
+    let mut stopping = inner.stopping.subscribe();
+    loop {
+        inner.set_connection(ConnectionState::Connecting);
+        let started = Instant::now();
+        let end = tokio::select! {
+            end = session(&inner, &mut rx) => end,
+            _ = stopping.wait_for(|stop| *stop) => Ok(SessionEnd::Shutdown),
+        };
+        match end {
+            Ok(SessionEnd::Shutdown) => {
+                inner.set_connection(ConnectionState::Disconnected);
+                return;
+            }
+            Ok(SessionEnd::Revoked) => {
+                tracing::warn!("cet appareil a été révoqué par le serveur");
+                inner.set_connection(ConnectionState::Revoked);
+                // Reste joignable pour les demandes de l'interface, sans se reconnecter.
+                while let Some(req) = rx.recv().await {
+                    match req {
+                        Request::Shutdown => return,
+                        Request::Admin(_, reply) => {
+                            let _ = reply.send(Err(anyhow!("appareil révoqué")));
+                        }
+                        _ => {}
+                    }
+                }
+                return;
+            }
+            Ok(SessionEnd::Resync) => continue,
+            Ok(SessionEnd::Lost) => tracing::info!("connexion au serveur perdue"),
+            Err(e) => tracing::info!("connexion au serveur impossible : {e:#}"),
+        }
+        inner.set_connection(ConnectionState::Disconnected);
+        if started.elapsed() > Duration::from_secs(30) {
+            backoff = Duration::from_secs(1);
+        }
+
+        // Attente avant reconnexion ; les demandes de l'interface restent traitées.
+        let sleep = tokio::time::sleep(backoff);
+        tokio::pin!(sleep);
+        loop {
+            tokio::select! {
+                _ = &mut sleep => break,
+                req = rx.recv() => match req {
+                    None | Some(Request::Shutdown) => return,
+                    Some(Request::Wake) => break,
+                    Some(Request::Admin(_, reply)) => {
+                        let _ = reply.send(Err(anyhow!("hors ligne")));
+                    }
+                    // Boîte d'envoi et état sont persistants : envoyés à la reconnexion.
+                    // Les résultats de commande sont renvoyés quand le serveur relivre la commande.
+                    Some(Request::Flush | Request::Status | Request::Result(_)) => {}
+                }
+            }
+        }
+        backoff = (backoff * 2).min(Duration::from_secs(60));
+    }
+}
+
+async fn connect_any(addresses: &[String], tls: &ClientTls) -> Result<ClientConnection> {
+    let mut last = anyhow!("aucune adresse de serveur configurée");
+    for address in addresses {
+        match relais_net::connect(address, tls).await {
+            Ok(c) => return Ok(c),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
+fn closed_by_revocation(conn: &relais_net::Connection) -> bool {
+    matches!(
+        conn.close_reason(),
+        Some(quinn::ConnectionError::ApplicationClosed(close))
+            if close.error_code == relais_net::VarInt::from_u32(error_code::UNAUTHORIZED)
+    )
+}
+
+async fn session(
+    inner: &Arc<Inner>,
+    rx: &mut mpsc::UnboundedReceiver<Request>,
+) -> Result<SessionEnd> {
+    let tls = inner.profile.client_tls()?;
+    let conn = connect_any(&inner.config.server_addresses, &tls).await?;
+    let mut stream = FramedStream::open(&conn.connection).await?;
+    stream
+        .send(&Frame::new(frame::Body::Hello(Hello {
+            protocol_version: PROTOCOL_VERSION,
+            app_version: inner.options.app_version.clone(),
+            platform: inner.options.platform.clone(),
+            last_event_seq: inner.watermark(),
+        })))
+        .await?;
+    let (mut writer, mut reader) = stream.split();
+
+    let (in_tx, mut in_rx) = mpsc::channel::<Result<Frame>>(256);
+    let reader_task = tokio::spawn(async move {
+        loop {
+            let item = match reader.recv().await {
+                Ok(Some(frame)) => Ok(frame),
+                Ok(None) => Err(anyhow!("flux fermé par le serveur")),
+                Err(e) => Err(e),
+            };
+            let stop = item.is_err();
+            if in_tx.send(item).await.is_err() || stop {
+                break;
+            }
+        }
+    });
+
+    let mut ctx = Session {
+        inner: inner.clone(),
+        synced: false,
+        sent: HashSet::new(),
+    };
+    let end = loop {
+        tokio::select! {
+            item = in_rx.recv() => match item {
+                Some(Ok(frame)) => {
+                    if let Some(end) = ctx.handle_frame(frame, &mut writer).await? {
+                        break end;
+                    }
+                }
+                Some(Err(e)) => {
+                    if closed_by_revocation(&conn.connection) {
+                        break SessionEnd::Revoked;
+                    }
+                    tracing::debug!("lecture interrompue : {e:#}");
+                    break SessionEnd::Lost;
+                }
+                None => break SessionEnd::Lost,
+            },
+            req = rx.recv() => match req {
+                None | Some(Request::Shutdown) => {
+                    conn.connection.close(0u32.into(), b"au revoir");
+                    break SessionEnd::Shutdown;
+                }
+                Some(Request::Flush) => if ctx.synced { ctx.flush(&mut writer).await? },
+                Some(Request::Status) => if ctx.synced { ctx.send_status(&mut writer).await? },
+                Some(Request::Result(r)) => {
+                    writer.send(&Frame::new(frame::Body::CommandResult(r))).await?;
+                }
+                Some(Request::Admin(frame, reply)) => {
+                    let _ = reply.send(writer.send(&frame).await);
+                }
+                Some(Request::Wake) => {}
+            }
+        }
+    };
+    reader_task.abort();
+    Ok(end)
+}
+
+struct Session {
+    inner: Arc<Inner>,
+    synced: bool,
+    /// Entrées de la boîte d'envoi déjà envoyées pendant cette session.
+    sent: HashSet<String>,
+}
+
+impl Session {
+    async fn flush(&mut self, writer: &mut FrameWriter) -> Result<()> {
+        for (id, bytes) in self.inner.store.outbox()? {
+            if self.sent.contains(&id) {
+                continue;
+            }
+            let frame = Frame::decode(bytes.as_slice()).context("boîte d'envoi corrompue")?;
+            writer.send(&frame).await?;
+            self.sent.insert(id);
+        }
+        Ok(())
+    }
+
+    async fn send_status(&mut self, writer: &mut FrameWriter) -> Result<()> {
+        let status = lock(&self.inner.last_status).clone();
+        if let Some(status) = status {
+            writer
+                .send(&Frame::new(frame::Body::Status(status)))
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn handle_frame(
+        &mut self,
+        frame: Frame,
+        writer: &mut FrameWriter,
+    ) -> Result<Option<SessionEnd>> {
+        let inner = &self.inner;
+        match frame.body {
+            Some(frame::Body::Welcome(w)) => {
+                if w.latest_event_seq < inner.watermark() {
+                    // L'historique du serveur a été réinitialisé : on repart de zéro.
+                    tracing::warn!(
+                        "historique du serveur réinitialisé : resynchronisation complète"
+                    );
+                    inner.store.clear_events()?;
+                    inner.set_watermark(0)?;
+                    *lock(&inner.state) = State {
+                        device_id: inner.config.device_id.clone(),
+                        ..Default::default()
+                    };
+                    return Ok(Some(SessionEnd::Resync));
+                }
+                {
+                    let mut state = lock(&inner.state);
+                    state.device_id = w.device_id;
+                    state.devices = w.devices;
+                }
+                inner.emit(ClientEvent::DevicesChanged);
+            }
+            Some(frame::Body::Event(event)) => {
+                inner.record_event(event)?;
+            }
+            Some(frame::Body::SyncComplete(s)) => {
+                if s.latest_event_seq > inner.watermark() {
+                    inner.set_watermark(s.latest_event_seq)?;
+                }
+                self.synced = true;
+                inner.set_connection(ConnectionState::Connected);
+                inner.emit(ClientEvent::Synced);
+                self.flush(writer).await?;
+                self.send_status(writer).await?;
+            }
+            Some(frame::Body::EventAck(ack)) => {
+                let pending = inner
+                    .store
+                    .outbox()?
+                    .into_iter()
+                    .find(|(id, _)| *id == ack.event_id);
+                if let Some((id, bytes)) = pending {
+                    if let Ok(Frame {
+                        body: Some(frame::Body::Event(mut event)),
+                    }) = Frame::decode(bytes.as_slice())
+                    {
+                        event.seq = ack.seq;
+                        event.origin = inner.config.device_id.clone();
+                        inner.record_event(event)?;
+                    }
+                    inner.store.outbox_remove(&id)?;
+                }
+            }
+            Some(frame::Body::Command(cmd)) => {
+                if let Some(result) = inner.store.executed_command(&cmd.id)? {
+                    // Déjà exécutée : on renvoie le résultat sans la rejouer.
+                    let result = CommandResult::decode(result.as_slice())?;
+                    writer
+                        .send(&Frame::new(frame::Body::CommandResult(result)))
+                        .await?;
+                } else if lock(&inner.in_flight).insert(cmd.id.clone()) {
+                    inner.emit(ClientEvent::Command(cmd));
+                }
+            }
+            Some(frame::Body::CommandAck(ack)) => {
+                inner.store.outbox_remove(&ack.command_id)?;
+                inner.emit(ClientEvent::CommandAck {
+                    command_id: ack.command_id,
+                    delivered: ack.delivered,
+                });
+            }
+            Some(frame::Body::CommandResult(result)) => {
+                inner.emit(ClientEvent::CommandResult(result));
+            }
+            Some(frame::Body::Devices(list)) => {
+                lock(&inner.state).devices = list.devices;
+                inner.emit(ClientEvent::DevicesChanged);
+            }
+            Some(frame::Body::Error(e)) => {
+                if e.code == error_code::UNAUTHORIZED {
+                    return Ok(Some(SessionEnd::Revoked));
+                }
+                tracing::warn!("erreur du serveur ({}) : {}", e.code, e.message);
+            }
+            _ => tracing::debug!("trame inattendue ignorée"),
+        }
+        Ok(None)
+    }
+}

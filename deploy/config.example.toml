@@ -1,0 +1,20 @@
+# Configuration du serveur Relais (créée par `relaisd init` dans le dossier de données).
+
+# Nom affiché dans les applications.
+name = "Serveur maison"
+
+# Adresse d'écoute QUIC (UDP).
+listen = "0.0.0.0:4433"
+
+# Adresses (hôte:port) que les appareils utilisent pour joindre le serveur,
+# par ordre de préférence : domaine public, IP du réseau local, adresse VPN…
+public_addresses = ["relais.example.org:4433", "192.168.1.10:4433"]
+
+# Durée de conservation de l'historique, en jours (0 = illimitée).
+retention_days = 90
+
+# Durée de validité d'une commande en attente (appareil cible hors ligne), en heures.
+command_ttl_hours = 24
+
+# Durée de validité d'un lien d'appairage, en minutes.
+pairing_ttl_minutes = 10

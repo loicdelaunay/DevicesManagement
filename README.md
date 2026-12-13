@@ -1,0 +1,112 @@
+# Relais
+
+Synchronisation **téléphone ↔ ordinateurs ↔ serveur**, libre et auto-hébergée, dans l'esprit de « Lien avec Windows » :
+notifications, SMS, appels, fichiers et prise de contrôle du téléphone depuis un PC.
+
+- **Rust** de bout en bout : protocole, chiffrement, synchronisation, serveur, interface.
+- Interface **Slint** avec les **Material 3 Components** officiels, partagée par Windows, macOS et Android.
+- **Serveur on-premise** (Linux) : point de rendez-vous, historique, appairage. Il apparaît lui-même comme un appareil.
+- Applications qui **tournent en arrière-plan** sur tous les appareils.
+
+> Le plan complet (architecture, phases, CI/CD, contraintes Android) est dans [`docs/PLAN.md`](docs/PLAN.md).
+
+## État d'avancement
+
+| Composant | État |
+|---|---|
+| Protocole (Protobuf), crypto (autorité de flotte, certificats, lien d'appairage) | ✅ fait, testé |
+| Transport QUIC + TLS 1.3 mutuel, épinglage de l'autorité | ✅ fait, testé |
+| Serveur `relaisd` : appairage, hub, historique, commandes en file, révocation, métriques, notifications du serveur | ✅ fait, testé de bout en bout |
+| Moteur client `relais-core` : reconnexion, rattrapage, boîte d'envoi hors ligne, état | ✅ fait, testé de bout en bout |
+| Outil `relais` (simulateur d'appareil en ligne de commande) | ✅ fait |
+| Interface Slint Material 3 (accueil, messages, appels, notifications, appareils, paramètres, appairage, thème clair/sombre) | ✅ fait, vérifiée à l'écran |
+| Application desktop : icône dans la zone de notification, démarrage automatique, notifications système, instance unique | ✅ fait (validation Windows/macOS via CI et sur vos machines) |
+| Application Android (services Kotlin + cœur Rust + UI Slint) | ⏳ phase suivante |
+| Fichiers, contrôle à distance | ⏳ phases 5 et 6 |
+| Publication automatique (release.yml) | ⏳ phase 8 |
+
+## Démarrage rapide (développement)
+
+Prérequis : Rust stable récent (1.95+).
+
+```bash
+cargo build
+```
+
+### 1. Serveur
+
+```bash
+target/debug/relaisd --data-dir ./dev-data/server init --listen 127.0.0.1:4433 --public-address 127.0.0.1:4433
+target/debug/relaisd --data-dir ./dev-data/server run
+```
+
+Dans un autre terminal, créez un lien d'appairage (QR code + lien, usage unique, 10 minutes) :
+
+```bash
+target/debug/relaisd --data-dir ./dev-data/server pair
+```
+
+### 2. Un téléphone simulé
+
+```bash
+target/debug/relais --profile ./dev-data/tel pair "relais://pair?..." --name "Téléphone de test" --kind phone
+target/debug/relais --profile ./dev-data/tel listen --auto-reply
+```
+
+Dans un autre terminal, publiez des données de démonstration (SMS, appels, notifications, batterie) :
+
+```bash
+target/debug/relais --profile ./dev-data/tel demo --ringing
+```
+
+### 3. L'application desktop
+
+```bash
+RELAIS_PROFILE=./dev-data/pc cargo run -p relais-desktop
+```
+
+Collez un nouveau lien d'appairage (`relaisd pair`) dans l'écran d'accueil.
+Sans `RELAIS_PROFILE`, les données vont dans le dossier standard du système
+(`%APPDATA%\Relais\Relais\data` sous Windows, `~/Library/Application Support/dev.Relais.Relais` sous macOS,
+`~/.local/share/relais` sous Linux).
+
+## Déploiement du serveur
+
+- **Docker** : voir [`deploy/docker-compose.yml`](deploy/docker-compose.yml) ou [`deploy/Dockerfile`](deploy/Dockerfile).
+- **systemd** : voir [`deploy/systemd/relaisd.service`](deploy/systemd/relaisd.service).
+- Ouvrez le port **UDP 4433** (ou celui choisi) et renseignez `public_addresses` dans `config.toml`
+  (domaine public, IP locale, adresse VPN). Exemple : [`deploy/config.example.toml`](deploy/config.example.toml).
+
+Commandes d'administration : `relaisd devices`, `relaisd rename <id> <nom>`, `relaisd revoke <id>`, `relaisd status`.
+
+## Organisation du code
+
+```
+crates/
+  relais-proto    protocole (proto/relais.proto) et codec de trames
+  relais-crypto   identités, autorité de la flotte, lien d'appairage
+  relais-store    SQLite (serveur et clients)
+  relais-net      QUIC + TLS 1.3 mutuel
+  relais-core     moteur client : appairage, connexion, synchronisation, état
+  relais-ui       interface Slint + Material 3 (partagée desktop / Android)
+apps/
+  server          relaisd (serveur + administration)
+  cli             relais (simulateur d'appareil)
+  desktop         application Windows / macOS / Linux
+deploy/           Docker, systemd, exemple de configuration
+docs/PLAN.md      plan du projet
+```
+
+## Sécurité
+
+- Chaque appareil possède une clé ECDSA P-256 ; son identifiant est dérivé de sa clé publique.
+- Le serveur est l'autorité de certification de la flotte ; l'appairage se fait par lien/QR code à usage unique
+  contenant l'empreinte de l'autorité (le client authentifie le serveur dès la première connexion).
+- Toutes les connexions sont en TLS 1.3 avec authentification mutuelle ; un appareil révoqué est déconnecté immédiatement.
+
+## Licences
+
+Code sous licence **MIT OR Apache-2.0** ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
+Interface réalisée avec [Slint](https://slint.dev) (licence libre de redevances) et ses
+[Material 3 Components](https://material.slint.dev) (MIT, embarqués dans `crates/relais-ui/material-1.1.0`).
+Icônes [Material Symbols](https://fonts.google.com/icons) (Apache-2.0).

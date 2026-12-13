@@ -1,0 +1,21 @@
+[package]
+name = "relais-cli"
+description = "Outil en ligne de commande Relais : appairer et simuler un appareil"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "relais"
+path = "src/main.rs"
+
+[dependencies]
+relais-core.workspace = true
+relais-crypto.workspace = true
+relais-proto.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+tracing-subscriber.workspace = true

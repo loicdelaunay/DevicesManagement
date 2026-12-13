@@ -1,0 +1,248 @@
+import {
+    MaterialPalette, MaterialTypography, MaterialText, Icon, ScrollView, ListTile, TextField,
+    FilledIconButton, VerticalDivider, TonalButton, Badge,
+} from "@material";
+import { AppState } from "../state.slint";
+import { AppIcons } from "../icons.slint";
+import { PageHeader, EmptyState, InitialsAvatar } from "../widgets.slint";
+
+component ConversationRow {
+    in property <string> name;
+    in property <string> snippet;
+    in property <string> time;
+    in property <string> initials;
+    in property <int> unread;
+    in property <bool> selected;
+    callback clicked();
+    height: 72px;
+
+    Rectangle {
+        x: 8px;
+        width: parent.width - 16px;
+        border_radius: 16px;
+        background: root.selected ? MaterialPalette.secondary_container : touch.has_hover ? MaterialPalette.surface_container_high : transparent;
+    }
+    touch := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+    HorizontalLayout {
+        padding_left: 20px;
+        padding_right: 20px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            InitialsAvatar {
+                text: root.initials;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal_stretch: 1;
+            spacing: 2px;
+            MaterialText {
+                text: root.name;
+                style: root.unread > 0 ? MaterialTypography.title_medium : MaterialTypography.body_large;
+                color: MaterialPalette.on_surface;
+            }
+            MaterialText {
+                text: root.snippet;
+                style: MaterialTypography.body_medium;
+                color: MaterialPalette.on_surface_variant;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal_stretch: 0;
+            spacing: 6px;
+            MaterialText {
+                text: root.time;
+                horizontal_alignment: right;
+                style: MaterialTypography.label_medium;
+                color: MaterialPalette.on_surface_variant;
+            }
+            if root.unread > 0 : HorizontalLayout {
+                alignment: end;
+                Badge {
+                    text: root.unread;
+                }
+            }
+        }
+    }
+}
+
+component Bubble {
+    in property <string> body;
+    in property <string> time;
+    in property <bool> outgoing;
+
+    HorizontalLayout {
+        alignment: root.outgoing ? end : start;
+        padding_left: 16px;
+        padding_right: 16px;
+        Rectangle {
+            max_width: root.width * 0.72;
+            border_radius: 20px;
+            background: root.outgoing ? MaterialPalette.primary : MaterialPalette.surface_container_highest;
+            VerticalLayout {
+                padding_left: 14px;
+                padding_right: 14px;
+                padding_top: 8px;
+                padding_bottom: 8px;
+                spacing: 2px;
+                MaterialText {
+                    text: root.body;
+                    wrap: word_wrap;
+                    overflow: clip;
+                    style: MaterialTypography.body_large;
+                    color: root.outgoing ? MaterialPalette.on_primary : MaterialPalette.on_surface;
+                }
+                MaterialText {
+                    text: root.time;
+                    horizontal_alignment: right;
+                    style: MaterialTypography.label_small;
+                    color: root.outgoing ? MaterialPalette.on_primary.with_alpha(0.8) : MaterialPalette.on_surface_variant;
+                }
+            }
+        }
+    }
+}
+
+export component MessagesView {
+    property <bool> composing;
+
+    HorizontalLayout {
+        // Liste des conversations
+        VerticalLayout {
+            min_width: 240px;
+            max_width: 360px;
+            horizontal_stretch: 1;
+            PageHeader {
+                title: "Messages";
+                TonalButton {
+                    text: "Nouveau";
+                    icon: AppIcons.add;
+                    clicked => {
+                        root.composing = true;
+                        AppState.selected_conversation = -1;
+                    }
+                }
+            }
+            if AppState.conversations.length == 0 : EmptyState {
+                icon: AppIcons.chat;
+                title: "Aucune conversation";
+                text: "Les SMS de votre téléphone apparaîtront ici.";
+            }
+            if AppState.conversations.length > 0 : ScrollView {
+                VerticalLayout {
+                    width: parent.width;
+                    alignment: start;
+                    padding_bottom: 12px;
+                    for c[i] in AppState.conversations : ConversationRow {
+                        name: c.name;
+                        snippet: c.snippet;
+                        time: c.time;
+                        initials: c.initials;
+                        unread: c.unread;
+                        selected: i == AppState.selected_conversation;
+                        clicked => {
+                            root.composing = false;
+                            AppState.select_conversation(i);
+                        }
+                    }
+                }
+            }
+        }
+        VerticalDivider { }
+
+        // Fil de discussion
+        Rectangle {
+            horizontal_stretch: 2;
+            background: MaterialPalette.surface_container_lowest;
+
+            if root.composing : VerticalLayout {
+                padding: 24px;
+                spacing: 16px;
+                alignment: start;
+                MaterialText {
+                    text: "Nouveau message";
+                    style: MaterialTypography.headline_small;
+                    color: MaterialPalette.on_surface;
+                }
+                number := TextField {
+                    label: "Numéro du destinataire";
+                    leading_icon: AppIcons.person;
+                    input_type: InputType.text;
+                }
+                body := TextField {
+                    label: "Message";
+                }
+                HorizontalLayout {
+                    alignment: end;
+                    TonalButton {
+                        text: "Envoyer";
+                        icon: AppIcons.send;
+                        enabled: number.text != "" && body.text != "";
+                        clicked => {
+                            AppState.new_message(number.text, body.text);
+                            root.composing = false;
+                        }
+                    }
+                }
+            }
+
+            if !root.composing && AppState.selected_conversation < 0 : EmptyState {
+                icon: AppIcons.sms;
+                title: "Sélectionnez une conversation";
+                text: "Lisez et répondez à vos SMS depuis l'ordinateur ; ils partent de votre téléphone.";
+            }
+
+            if !root.composing && AppState.selected_conversation >= 0 : VerticalLayout {
+                PageHeader {
+                    title: AppState.conversation_title;
+                }
+                ScrollView {
+                    viewport_y: min(0px, self.visible_height - self.viewport_height);
+                    VerticalLayout {
+                        width: parent.width;
+                        alignment: end;
+                        padding_top: 8px;
+                        padding_bottom: 8px;
+                        spacing: 6px;
+                        for m in AppState.messages : Bubble {
+                            body: m.body;
+                            time: m.time;
+                            outgoing: m.outgoing;
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    padding: 16px;
+                    spacing: 12px;
+                    reply := TextField {
+                        horizontal_stretch: 1;
+                        placeholder_text: "Écrire un SMS";
+                        accepted(text) => {
+                            if text != "" {
+                                AppState.send_message(text);
+                                reply.text = "";
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: center;
+                        FilledIconButton {
+                            icon: AppIcons.send;
+                            enabled: reply.text != "";
+                            clicked => {
+                                AppState.send_message(reply.text);
+                                reply.text = "";
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

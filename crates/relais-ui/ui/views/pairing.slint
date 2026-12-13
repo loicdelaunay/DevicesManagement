@@ -1,0 +1,85 @@
+import {
+    MaterialPalette, MaterialTypography, MaterialText, Icon, TextField, FilledButton, FilledCard,
+    CircularProgressIndicator,
+} from "@material";
+import { AppState } from "../state.slint";
+import { AppIcons } from "../icons.slint";
+import { InitialsAvatar } from "../widgets.slint";
+
+// Écran d'accueil tant que l'appareil n'est pas appairé.
+export component PairingView {
+    in property <string> default_name;
+
+    Rectangle {
+        background: MaterialPalette.surface_container;
+    }
+    VerticalLayout {
+        alignment: center;
+        padding: 24px;
+        HorizontalLayout {
+            alignment: center;
+            FilledCard {
+                max_width: 560px;
+                horizontal_stretch: 1;
+                VerticalLayout {
+                    padding: 32px;
+                    spacing: 18px;
+                    HorizontalLayout {
+                        alignment: start;
+                        InitialsAvatar {
+                            width: 64px;
+                            icon: AppIcons.devices;
+                        }
+                    }
+                    MaterialText {
+                        text: "Bienvenue dans Relais";
+                        style: MaterialTypography.headline_medium;
+                        color: MaterialPalette.on_surface;
+                    }
+                    MaterialText {
+                        text: "Reliez cet ordinateur à votre serveur Relais pour retrouver les notifications, messages, appels et fichiers de votre téléphone.";
+                        wrap: word_wrap;
+                        overflow: clip;
+                        style: MaterialTypography.body_large;
+                        color: MaterialPalette.on_surface_variant;
+                    }
+                    MaterialText {
+                        text: "Sur le serveur, lancez « relaisd pair » et collez le lien obtenu ci-dessous.";
+                        wrap: word_wrap;
+                        overflow: clip;
+                        style: MaterialTypography.body_medium;
+                        color: MaterialPalette.on_surface_variant;
+                    }
+                    link := TextField {
+                        label: "Lien d'appairage (relais://pair?…)";
+                        leading_icon: AppIcons.link;
+                        has_error: AppState.pairing_error != "";
+                        supporting_text: AppState.pairing_error;
+                    }
+                    name := TextField {
+                        label: "Nom de cet ordinateur";
+                        leading_icon: AppIcons.computer;
+                        text: root.default_name;
+                    }
+                    HorizontalLayout {
+                        alignment: end;
+                        spacing: 16px;
+                        if AppState.pairing_busy : CircularProgressIndicator {
+                            width: 32px;
+                            height: 32px;
+                            indeterminate: true;
+                        }
+                        FilledButton {
+                            text: "Appairer";
+                            icon: AppIcons.check;
+                            enabled: !AppState.pairing_busy && link.text != "";
+                            clicked => {
+                                AppState.pair(link.text, name.text);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,32 @@
+// Icône de la zone de notification (Windows), de la barre de menus (macOS)
+// ou de la zone d'état (Linux) : l'application continue de tourner fenêtre fermée.
+
+export component AppTray inherits SystemTrayIcon {
+    in property <string> status: "Relais";
+    callback show_window();
+    callback quit();
+
+    icon: @image-url("../../../crates/relais-ui/ui/icons/devices.svg");
+    tooltip: "Relais · " + root.status;
+    title: "Relais";
+
+    clicked => {
+        root.show_window();
+    }
+
+    Menu {
+        MenuItem {
+            title: "Ouvrir Relais";
+            activated => {
+                root.show_window();
+            }
+        }
+        MenuSeparator { }
+        MenuItem {
+            title: "Quitter";
+            activated => {
+                root.quit();
+            }
+        }
+    }
+}

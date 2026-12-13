@@ -1,0 +1,115 @@
+// Données échangées entre le code Rust et l'interface.
+
+export struct DeviceItem {
+    id: string,
+    name: string,
+    // "phone", "tablet", "desktop", "server"
+    kind: string,
+    online: bool,
+    is_self: bool,
+    // Plateforme et version, ex. « android · 0.1.0 ».
+    subtitle: string,
+    // -1 si inconnu.
+    battery: int,
+    charging: bool,
+    // Lignes de détail (stockage, CPU, mémoire…).
+    details: [string],
+    last_seen: string,
+}
+
+export struct NotificationItem {
+    origin: string,
+    key: string,
+    device: string,
+    app: string,
+    title: string,
+    text: string,
+    time: string,
+    // Identifiant de l'action de réponse ; vide si pas de réponse possible.
+    reply_action: string,
+    from_server: bool,
+}
+
+export struct ConversationItem {
+    origin: string,
+    thread: string,
+    name: string,
+    address: string,
+    snippet: string,
+    time: string,
+    unread: int,
+    initials: string,
+}
+
+export struct MessageItem {
+    body: string,
+    time: string,
+    outgoing: bool,
+}
+
+export struct CallItem {
+    origin: string,
+    call_id: string,
+    name: string,
+    number: string,
+    status: string,
+    time: string,
+    // "incoming", "outgoing", "missed", "ringing", "active"
+    kind: string,
+}
+
+export global AppState {
+    // Appairage et connexion
+    in property <bool> paired;
+    // "connected", "connecting", "offline", "revoked"
+    in property <string> connection: "offline";
+    in property <string> server_name;
+    in property <string> device_name;
+    in property <string> version;
+    in-out property <string> pairing_error;
+    in-out property <bool> pairing_busy;
+
+    // Téléphone actuellement piloté
+    in property <string> phone_id;
+    in property <string> phone_name;
+    in property <bool> phone_online;
+    in property <int> phone_battery: -1;
+
+    in property <[DeviceItem]> devices;
+    in property <[NotificationItem]> notifications;
+    in property <[ConversationItem]> conversations;
+    in property <[MessageItem]> messages;
+    in-out property <int> selected_conversation: -1;
+    in property <string> conversation_title;
+    in property <[CallItem]> calls;
+    in property <bool> has_ringing_call;
+    in property <CallItem> ringing_call;
+
+    in property <int> unread_count;
+    in property <int> missed_calls;
+
+    // Message éphémère (snackbar).
+    in-out property <string> toast;
+
+    // Préférences
+    in-out property <int> theme_mode; // 0 système, 1 clair, 2 sombre
+    in-out property <bool> autostart;
+    in-out property <bool> desktop_notifications: true;
+
+    callback pair(link: string, name: string);
+    callback select_conversation(index: int);
+    callback send_message(text: string);
+    callback new_message(number: string, text: string);
+    callback dismiss_notification(origin: string, key: string);
+    callback reply_notification(origin: string, key: string, action: string, text: string);
+    callback clear_notifications();
+    callback call_action(action: string);
+    callback dial(number: string);
+    callback ring_device(id: string);
+    callback rename_device(id: string, name: string);
+    callback revoke_device(id: string);
+    callback set_theme(mode: int);
+    callback set_autostart(enabled: bool);
+    callback set_desktop_notifications(enabled: bool);
+    callback unpair();
+}

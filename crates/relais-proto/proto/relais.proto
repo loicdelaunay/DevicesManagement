@@ -1,0 +1,284 @@
+// Protocole Relais v1.
+//
+// Toutes les trames échangées sur une connexion QUIC sont des `Frame`,
+// préfixées par leur longueur (u32 big-endian). Les champs ne doivent jamais
+// être renumérotés : on ajoute, on ne réutilise pas.
+syntax = "proto3";
+
+package relais.v1;
+
+// ---------------------------------------------------------------- Appareils
+
+enum DeviceKind {
+  DEVICE_KIND_UNSPECIFIED = 0;
+  DEVICE_KIND_PHONE = 1;
+  DEVICE_KIND_DESKTOP = 2;
+  DEVICE_KIND_SERVER = 3;
+  DEVICE_KIND_TABLET = 4;
+}
+
+message DeviceStatus {
+  optional int32 battery_percent = 1;
+  bool charging = 2;
+  // "wifi", "cellular", "ethernet", "" si inconnu.
+  string network = 3;
+  optional int32 signal_level = 4;
+  uint64 storage_total_bytes = 5;
+  uint64 storage_free_bytes = 6;
+  optional float cpu_percent = 7;
+  uint64 memory_total_bytes = 8;
+  uint64 memory_used_bytes = 9;
+  uint64 uptime_secs = 10;
+  int64 updated_ms = 11;
+}
+
+message DeviceInfo {
+  string id = 1;
+  string name = 2;
+  DeviceKind kind = 3;
+  string platform = 4;
+  string app_version = 5;
+  bool online = 6;
+  int64 last_seen_ms = 7;
+  int64 paired_at_ms = 8;
+  DeviceStatus status = 9;
+}
+
+message DeviceList {
+  repeated DeviceInfo devices = 1;
+}
+
+// ---------------------------------------------------------------- Appairage
+
+message PairRequest {
+  string token = 1;
+  // Demande de signature PKCS#10 (DER) contenant la clé publique de l'appareil.
+  bytes csr_der = 2;
+  string name = 3;
+  DeviceKind kind = 4;
+  string platform = 5;
+  string app_version = 6;
+}
+
+message PairResponse {
+  string device_id = 1;
+  bytes certificate_der = 2;
+  bytes ca_certificate_der = 3;
+  string server_device_id = 4;
+  string server_name = 5;
+}
+
+// ---------------------------------------------------------------- Session
+
+message Hello {
+  uint32 protocol_version = 1;
+  string app_version = 2;
+  string platform = 3;
+  // Dernier numéro d'événement reçu par ce client (0 = aucun).
+  uint64 last_event_seq = 4;
+}
+
+message Welcome {
+  string device_id = 1;
+  string server_device_id = 2;
+  repeated DeviceInfo devices = 3;
+  int64 server_time_ms = 4;
+  uint64 latest_event_seq = 5;
+}
+
+message SyncComplete {
+  uint64 latest_event_seq = 1;
+}
+
+// ---------------------------------------------------------------- Événements
+// Données synchronisées et historisées par le serveur, diffusées à tous.
+
+message Event {
+  // UUIDv7 généré par l'émetteur (sert à l'idempotence).
+  string id = 1;
+  // Appareil d'origine : imposé par le serveur à partir du certificat.
+  string origin = 2;
+  int64 timestamp_ms = 3;
+  // Numéro de séquence global attribué par le serveur.
+  uint64 seq = 4;
+  oneof body {
+    NotificationPosted notification_posted = 10;
+    NotificationRemoved notification_removed = 11;
+    SmsMessage sms = 12;
+    CallEvent call = 13;
+  }
+}
+
+message EventAck {
+  string event_id = 1;
+  uint64 seq = 2;
+}
+
+message NotificationAction {
+  string id = 1;
+  string title = 2;
+  // L'action accepte une réponse texte (RemoteInput).
+  bool is_reply = 3;
+}
+
+message NotificationPosted {
+  // Clé stable de la notification sur l'appareil d'origine.
+  string key = 1;
+  string app_package = 2;
+  string app_name = 3;
+  string title = 4;
+  string text = 5;
+  int64 posted_ms = 6;
+  repeated NotificationAction actions = 7;
+  bytes icon_png = 8;
+  bool ongoing = 9;
+  bool silent = 10;
+}
+
+message NotificationRemoved {
+  string key = 1;
+}
+
+message SmsMessage {
+  string id = 1;
+  string thread_id = 2;
+  string address = 3;
+  string contact_name = 4;
+  string body = 5;
+  bool outgoing = 6;
+  int64 date_ms = 7;
+  bool read = 8;
+  int32 sim_slot = 9;
+}
+
+enum CallState {
+  CALL_STATE_UNSPECIFIED = 0;
+  CALL_STATE_RINGING = 1;
+  CALL_STATE_ACTIVE = 2;
+  CALL_STATE_ENDED = 3;
+  CALL_STATE_MISSED = 4;
+  CALL_STATE_OUTGOING = 5;
+  CALL_STATE_REJECTED = 6;
+}
+
+message CallEvent {
+  // Identifiant de l'appel (identique pour toutes les transitions d'un appel).
+  string call_id = 1;
+  string number = 2;
+  string contact_name = 3;
+  CallState state = 4;
+  int64 started_ms = 5;
+  int64 duration_secs = 6;
+}
+
+// ---------------------------------------------------------------- Commandes
+// Actions adressées à un appareil précis ; mises en file si hors ligne.
+
+message Command {
+  string id = 1;
+  string origin = 2;
+  string target = 3;
+  int64 timestamp_ms = 4;
+  oneof body {
+    SendSms send_sms = 10;
+    DismissNotification dismiss_notification = 11;
+    InvokeNotificationAction notification_action = 12;
+    ReplyNotification reply_notification = 13;
+    CallControl call_control = 14;
+    Dial dial = 15;
+    RingDevice ring = 16;
+  }
+}
+
+message SendSms {
+  string address = 1;
+  string body = 2;
+  int32 sim_slot = 3;
+  string thread_id = 4;
+}
+
+message DismissNotification {
+  string key = 1;
+}
+
+message InvokeNotificationAction {
+  string key = 1;
+  string action_id = 2;
+}
+
+message ReplyNotification {
+  string key = 1;
+  string action_id = 2;
+  string text = 3;
+}
+
+enum CallAction {
+  CALL_ACTION_UNSPECIFIED = 0;
+  CALL_ACTION_ANSWER = 1;
+  CALL_ACTION_REJECT = 2;
+  CALL_ACTION_HANG_UP = 3;
+  CALL_ACTION_MUTE = 4;
+}
+
+message CallControl {
+  CallAction action = 1;
+}
+
+message Dial {
+  string number = 1;
+  int32 sim_slot = 2;
+}
+
+message RingDevice {}
+
+message CommandAck {
+  string command_id = 1;
+  // true : transmise immédiatement ; false : mise en file (cible hors ligne).
+  bool delivered = 2;
+}
+
+message CommandResult {
+  string command_id = 1;
+  bool ok = 2;
+  string error = 3;
+  // Appareil qui a exécuté la commande (rempli par le serveur).
+  string executor = 4;
+}
+
+// ---------------------------------------------------------------- Administration
+
+message RenameDevice {
+  string device_id = 1;
+  string name = 2;
+}
+
+message RevokeDevice {
+  string device_id = 1;
+}
+
+message Error {
+  uint32 code = 1;
+  string message = 2;
+}
+
+// ---------------------------------------------------------------- Trame
+
+message Frame {
+  oneof body {
+    Hello hello = 10;
+    Welcome welcome = 11;
+    SyncComplete sync_complete = 12;
+    Event event = 13;
+    EventAck event_ack = 14;
+    Command command = 15;
+    CommandAck command_ack = 16;
+    CommandResult command_result = 17;
+    DeviceStatus status = 18;
+    DeviceList devices = 19;
+    RenameDevice rename_device = 20;
+    RevokeDevice revoke_device = 21;
+    PairRequest pair_request = 22;
+    PairResponse pair_response = 23;
+    Error error = 24;
+  }
+}

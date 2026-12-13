@@ -1,0 +1,48 @@
+[package]
+name = "relais-server"
+description = "Serveur on-premise Relais : hub de synchronisation, historique et appairage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "relais_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "relaisd"
+path = "src/main.rs"
+
+[dependencies]
+relais-proto.workspace = true
+relais-crypto.workspace = true
+relais-store.workspace = true
+relais-net.workspace = true
+prost.workspace = true
+tokio.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+serde.workspace = true
+toml.workspace = true
+clap.workspace = true
+qrcode.workspace = true
+sysinfo.workspace = true
+
+[dev-dependencies]
+relais-core.workspace = true
+tempfile.workspace = true
+
+[package.metadata.deb]
+name = "relais-server"
+maintainer = "Relais contributors"
+section = "net"
+priority = "optional"
+assets = [
+    ["target/release/relaisd", "usr/bin/", "755"],
+    ["../../deploy/systemd/relaisd.service", "lib/systemd/system/", "644"],
+    ["../../deploy/config.example.toml", "usr/share/doc/relais-server/", "644"],
+]
+systemd-units = { enable = false }

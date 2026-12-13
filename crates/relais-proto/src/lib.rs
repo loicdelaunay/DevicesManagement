@@ -1,0 +1,149 @@
+//! Protocole réseau de Relais.
+//!
+//! Les types sont générés depuis `proto/relais.proto`. Sur le fil, chaque
+//! [`Frame`] est précédée de sa longueur encodée sur 4 octets (big-endian).
+
+#![forbid(unsafe_code)]
+
+use std::io;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use prost::Message;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+
+/// Types générés (paquet Protobuf `relais.v1`).
+#[allow(clippy::all, missing_docs)]
+pub mod v1 {
+    include!(concat!(env!("OUT_DIR"), "/relais.v1.rs"));
+}
+
+pub use v1::*;
+
+/// Version du protocole annoncée dans [`Hello`].
+pub const PROTOCOL_VERSION: u32 = 1;
+
+/// Identifiant ALPN négocié sur QUIC/TLS.
+pub const ALPN: &[u8] = b"relais/1";
+
+/// Taille maximale d'une trame (les fichiers et la vidéo passent par des flux dédiés).
+pub const MAX_FRAME_LEN: usize = 16 * 1024 * 1024;
+
+/// Horodatage courant en millisecondes depuis l'époque Unix.
+pub fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or_default()
+}
+
+/// Nouvel identifiant unique triable dans le temps (UUIDv7).
+pub fn new_id() -> String {
+    uuid::Uuid::now_v7().to_string()
+}
+
+/// Écrit une trame préfixée par sa longueur.
+pub async fn write_frame<W: AsyncWrite + Unpin>(writer: &mut W, frame: &Frame) -> io::Result<()> {
+    let len = frame.encoded_len();
+    if len > MAX_FRAME_LEN {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("trame trop grande ({len} octets)"),
+        ));
+    }
+    let mut buf = Vec::with_capacity(4 + len);
+    buf.extend_from_slice(&(len as u32).to_be_bytes());
+    frame
+        .encode(&mut buf)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    writer.write_all(&buf).await?;
+    writer.flush().await
+}
+
+/// Lit une trame. Renvoie `Ok(None)` si le flux est fermé proprement entre deux trames.
+pub async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> io::Result<Option<Frame>> {
+    let mut len_buf = [0u8; 4];
+    match reader.read_exact(&mut len_buf).await {
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    let len = u32::from_be_bytes(len_buf) as usize;
+    if len > MAX_FRAME_LEN {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("trame annoncée trop grande ({len} octets)"),
+        ));
+    }
+    let mut buf = vec![0u8; len];
+    reader.read_exact(&mut buf).await?;
+    Frame::decode(buf.as_slice())
+        .map(Some)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+impl Frame {
+    /// Construit une trame à partir de son contenu.
+    pub fn new(body: frame::Body) -> Self {
+        Frame { body: Some(body) }
+    }
+
+    /// Trame d'erreur.
+    pub fn error(code: u32, message: impl Into<String>) -> Self {
+        Frame::new(frame::Body::Error(Error {
+            code,
+            message: message.into(),
+        }))
+    }
+}
+
+/// Codes d'erreur applicatifs transportés dans [`Error`] et à la fermeture des connexions.
+pub mod error_code {
+    /// Requête invalide ou inattendue.
+    pub const BAD_REQUEST: u32 = 1;
+    /// Jeton d'appairage invalide, expiré ou déjà utilisé.
+    pub const PAIRING_REFUSED: u32 = 2;
+    /// Appareil inconnu ou révoqué.
+    pub const UNAUTHORIZED: u32 = 3;
+    /// Version de protocole non prise en charge.
+    pub const UNSUPPORTED_VERSION: u32 = 4;
+    /// Erreur interne du serveur.
+    pub const INTERNAL: u32 = 5;
+    /// Connexion remplacée par une nouvelle connexion du même appareil.
+    pub const REPLACED: u32 = 6;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn frame_roundtrip() {
+        let frame = Frame::new(frame::Body::Hello(Hello {
+            protocol_version: PROTOCOL_VERSION,
+            app_version: "0.1.0".into(),
+            platform: "test".into(),
+            last_event_seq: 42,
+        }));
+        let mut buf = Vec::new();
+        write_frame(&mut buf, &frame).await.unwrap();
+        let mut reader = buf.as_slice();
+        let decoded = read_frame(&mut reader).await.unwrap().unwrap();
+        assert_eq!(decoded, frame);
+        assert!(read_frame(&mut reader).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn rejects_oversized_length() {
+        let bytes = (u32::MAX).to_be_bytes();
+        let mut reader = &bytes[..];
+        assert!(read_frame(&mut reader).await.is_err());
+    }
+
+    #[test]
+    fn ids_are_unique_and_sortable() {
+        let a = new_id();
+        let b = new_id();
+        assert_ne!(a, b);
+        assert!(a < b);
+    }
+}

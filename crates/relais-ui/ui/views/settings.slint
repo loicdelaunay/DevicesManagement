@@ -1,0 +1,183 @@
+import {
+    MaterialPalette, MaterialTypography, MaterialText, Icon, ScrollView, OutlinedCard, Switch,
+    SegmentedButton, TextButton, HorizontalDivider,
+} from "@material";
+import { AppState } from "../state.slint";
+import { AppIcons } from "../icons.slint";
+import { PageHeader } from "../widgets.slint";
+import { AboutSlint } from "std-widgets.slint";
+
+component SettingRow inherits HorizontalLayout {
+    in property <image> icon;
+    in property <string> title;
+    in property <string> text;
+    padding: 16px;
+    spacing: 16px;
+
+    VerticalLayout {
+        alignment: center;
+        Icon {
+            width: 24px;
+            source: root.icon;
+            colorize: MaterialPalette.on_surface_variant;
+        }
+    }
+    VerticalLayout {
+        alignment: center;
+        horizontal_stretch: 1;
+        spacing: 2px;
+        MaterialText {
+            text: root.title;
+            style: MaterialTypography.body_large;
+            color: MaterialPalette.on_surface;
+        }
+        if root.text != "" : MaterialText {
+            text: root.text;
+            wrap: word_wrap;
+            overflow: clip;
+            style: MaterialTypography.body_medium;
+            color: MaterialPalette.on_surface_variant;
+        }
+    }
+    @children
+}
+
+export component SettingsView {
+    property <bool> confirm_unpair;
+
+    VerticalLayout {
+        PageHeader {
+            title: "Paramètres";
+        }
+        ScrollView {
+            VerticalLayout {
+                width: parent.width;
+                alignment: start;
+                padding_left: 24px;
+                padding_right: 24px;
+                padding_bottom: 24px;
+                spacing: 16px;
+
+                MaterialText {
+                    text: "Apparence";
+                    style: MaterialTypography.title_small;
+                    color: MaterialPalette.primary;
+                }
+                OutlinedCard {
+                    SettingRow {
+                        icon: AppIcons.contrast;
+                        title: "Thème";
+                        text: "Material 3, suit le système par défaut.";
+                        VerticalLayout {
+                            alignment: center;
+                            horizontal_stretch: 0;
+                            SegmentedButton {
+                                items: [
+                                    { text: "Système" },
+                                    { text: "Clair", icon: AppIcons.light_mode },
+                                    { text: "Sombre", icon: AppIcons.dark_mode },
+                                ];
+                                current_index: AppState.theme_mode;
+                                index_changed(index) => {
+                                    AppState.set_theme(index);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                MaterialText {
+                    text: "Arrière-plan";
+                    style: MaterialTypography.title_small;
+                    color: MaterialPalette.primary;
+                }
+                OutlinedCard {
+                    VerticalLayout {
+                        SettingRow {
+                            icon: AppIcons.power_settings_new;
+                            title: "Lancer au démarrage";
+                            text: "Relais démarre avec la session et reste dans la zone de notification.";
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal_stretch: 0;
+                                Switch {
+                                    checked: AppState.autostart;
+                                    checked_state_changed(checked) => {
+                                        AppState.set_autostart(checked);
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalDivider { }
+                        SettingRow {
+                            icon: AppIcons.notifications;
+                            title: "Notifications du bureau";
+                            text: "Afficher les notifications du téléphone dans le système.";
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal_stretch: 0;
+                                Switch {
+                                    checked: AppState.desktop_notifications;
+                                    checked_state_changed(checked) => {
+                                        AppState.set_desktop_notifications(checked);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                MaterialText {
+                    text: "Connexion";
+                    style: MaterialTypography.title_small;
+                    color: MaterialPalette.primary;
+                }
+                OutlinedCard {
+                    VerticalLayout {
+                        SettingRow {
+                            icon: AppIcons.dns;
+                            title: "Serveur : " + AppState.server_name;
+                            text: "Cet appareil : " + AppState.device_name;
+                        }
+                        HorizontalDivider { }
+                        SettingRow {
+                            icon: AppIcons.link;
+                            title: "Dissocier cet appareil";
+                            text: root.confirm_unpair ? "Confirmez : l'appairage local et le cache seront supprimés." : "Supprime l'appairage local. Révoquez-le aussi depuis un autre appareil.";
+                            VerticalLayout {
+                                alignment: center;
+                                horizontal_stretch: 0;
+                                TextButton {
+                                    text: root.confirm_unpair ? "Confirmer" : "Dissocier";
+                                    clicked => {
+                                        if root.confirm_unpair {
+                                            AppState.unpair();
+                                        }
+                                        root.confirm_unpair = !root.confirm_unpair;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                MaterialText {
+                    text: "À propos";
+                    style: MaterialTypography.title_small;
+                    color: MaterialPalette.primary;
+                }
+                OutlinedCard {
+                    SettingRow {
+                        icon: AppIcons.info;
+                        title: "Relais " + AppState.version;
+                        text: "Logiciel libre (MIT OR Apache-2.0). Interface réalisée avec Slint et ses Material 3 Components ; icônes Material Symbols.";
+                        AboutSlint {
+                            width: 140px;
+                            height: 80px;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

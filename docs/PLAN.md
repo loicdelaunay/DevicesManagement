@@ -2,7 +2,9 @@
 
 Application open source de synchronisation **téléphone ↔ ordinateurs ↔ serveur** façon « Lien avec Windows / Phone Link » :
 notifications, SMS/MMS, appels, fichiers et prise de contrôle du téléphone depuis un PC.
-Écrite en **Rust**, interface desktop **GPUI Kit** avec un thème **Material Design 3**, serveur **on-premise Linux**.
+Écrite en **Rust**, interface **Slint** avec les **Material 3 Components** officiels (une seule UI pour Windows, macOS et Android), serveur **on-premise Linux**.
+
+> Décision (option A) : Slint partout. GPUI Kit a été écarté car il ne cible pas Android.
 
 ---
 
@@ -10,7 +12,7 @@ notifications, SMS/MMS, appels, fichiers et prise de contrôle du téléphone de
 
 | Sujet | Constat | Conséquence pour le projet |
 |---|---|---|
-| GPUI Kit (longbridge/gpui-kit, v0.13, Apache-2.0) | Cibles : macOS, Windows, Linux, WebAssembly. **Pas Android/iOS.** Pas de thème Material 3 fourni (thèmes à base de tokens sémantiques `ThemeColor`). | Desktop (Windows/macOS) en GPUI Kit + **thème M3 maison** (palette générée HCT via le crate `material-colors`, typo, formes, élévation tonale) + composants M3 manquants (navigation rail, FAB, chips, cartes, top app bar). Android : UI **Jetpack Compose Material 3** (M3 natif, couleurs dynamiques) + **même cœur Rust** via UniFFI. `gpui-mobile` existe mais est trop jeune pour la prod. |
+| UI multiplateforme | GPUI Kit ne cible pas Android. **Slint** (1.19) cible Windows, macOS, Linux, Android, iOS et fournit les **Material 3 Components 1.0** officiels. | Une seule UI Slint + Material 3 pour tous les clients. Sur Android, les services système (notifications, SMS, service de fond, accessibilité) restent des classes Kotlin **sans UI**, branchées sur le cœur Rust (JNI). Licence Slint : GPLv3 ou licence libre de redevances avec mention « Made with Slint ». |
 | Permissions SMS / journal d'appels | Réservées sur le Play Store aux apps SMS/téléphone par défaut. | Distribution **APK via GitHub Releases** (+ F-Droid/Obtainium possibles), pas Play Store. |
 | Android 13+ « paramètres restreints » | Les apps installées hors store doivent faire autoriser manuellement l'accès aux notifications et l'accessibilité. | Assistant d'onboarding qui guide l'utilisateur pas à pas. |
 | Vérification des développeurs Android | Appliquée depuis le 30/09/2026 (Brésil, Indonésie, Singapour, Thaïlande), mondiale en 2027. L'installation via ADB reste possible. | Prévoir un compte développeur (le compte « distribution limitée » est gratuit) avant 2027, sinon installation via ADB. |
@@ -34,8 +36,8 @@ notifications, SMS/MMS, appels, fichiers et prise de contrôle du téléphone de
                         │ QUIC/TLS 1.3      │                  │
               ┌─────────┴───────┐  ┌───────┴────────┐  ┌──────┴─────────┐
               │ Android          │  │ Windows        │  │ macOS          │
-              │ service de fond  │  │ GPUI Kit + M3  │  │ GPUI Kit + M3  │
-              │ Compose M3 + Rust│  │ zone de notif. │  │ barre de menus │
+              │ Slint M3 + Rust  │  │ Slint M3       │  │ Slint M3       │
+              │ services Kotlin  │  │ zone de notif. │  │ barre de menus │
               └─────────▲───────┘  └───────▲────────┘  └──────▲─────────┘
                         └── chemin direct LAN (mDNS) pour vidéo et fichiers ──┘
 ```
@@ -68,12 +70,12 @@ DevicesManagement/
 │  ├─ relais-store/           # SQLite (rusqlite), migrations, modèles
 │  ├─ relais-core/            # moteur de sync + services métier
 │  ├─ relais-media/           # décodage vidéo (Media Foundation / VideoToolbox, openh264 en secours), entrées
-│  ├─ relais-ui/              # thème Material 3 pour GPUI Kit + composants M3
-│  └─ relais-ffi/             # bindings UniFFI pour Android (Kotlin)
+│  └─ relais-ui/              # écrans Slint + Material 3 Components, partagés desktop/Android
 ├─ apps/
-│  ├─ desktop/                # app GPUI Kit (Windows, macOS ; Linux possible)
+│  ├─ desktop/                # binaire desktop (Windows, macOS ; Linux possible) : zone de notif., démarrage auto
 │  ├─ server/                 # relaisd + CLI d'administration
-│  └─ android/                # projet Gradle : Kotlin + Compose M3 + lib Rust (cargo-ndk)
+│  ├─ cli/                    # client en ligne de commande (tests, simulation d'appareils)
+│  └─ android/                # projet Gradle : services Kotlin sans UI + lib Rust (cargo-ndk) qui affiche l'UI Slint
 ├─ deploy/                    # Dockerfile, docker-compose.yml, unité systemd, install.sh
 ├─ .github/workflows/         # ci.yml, release.yml
 └─ docs/                      # PLAN.md, ADR, guide utilisateur, guide d'installation serveur
@@ -119,16 +121,17 @@ DevicesManagement/
 
 ---
 
-## 5. Interface desktop (GPUI Kit + Material 3)
+## 5. Interface (Slint + Material 3 Components)
 
+- Même code d'écrans sur PC et Android ; mise en page adaptative (navigation rail sur grand écran, barre de navigation en bas sur téléphone).
 - **Navigation rail** à gauche : Accueil, Messages, Appels, Notifications, Fichiers, Contrôle, Appareils, Paramètres. Sélecteur d'appareil en haut (plusieurs téléphones possibles).
-- **Messages** : liste/détail ; `VirtualList` pour les conversations, `Bubble` / `MessageScroller` pour le fil.
+- **Messages** : liste/détail ; `ListView` virtualisée pour les conversations, bulles de messages.
 - **Notifications** : cartes M3 groupées par app, actions inline.
 - **Appels** : journal + pavé numérique ; petite fenêtre séparée « toujours au premier plan » pour l'appel entrant.
-- **Fichiers** : `Tree` + grille de miniatures, file de transferts dans une `Sheet`.
-- **Contrôle** : surface vidéo (élément `surface` sur macOS, images BGRA sur Windows, comme le partage d'écran de Zed) + barre d'outils latérale.
-- **Appareils** : cartes d'état + `Chart` pour les métriques serveur.
-- **Tokens M3** : rôles de couleur (primary, onPrimary, primaryContainer, surfaceContainerLowest→Highest, outline…), échelle typographique (Display → Label), formes (4/8/12/16/28 px), élévation tonale, courbes d'animation « emphasized ». Police Roboto Flex intégrée.
+- **Fichiers** : arborescence + grille de miniatures, file de transferts dans une feuille latérale.
+- **Contrôle** : surface vidéo (texture GPU importée dans Slint, ou image RGBA mise à jour à chaque trame) + barre d'outils latérale.
+- **Appareils** : cartes d'état + graphiques pour les métriques serveur.
+- **Material 3** : composants et tokens officiels de Slint (rôles de couleur, typographie, formes, élévation), thème clair/sombre/système, couleur source personnalisable.
 
 ---
 
@@ -138,7 +141,7 @@ DevicesManagement/
 |---|---|
 | Windows | Instance unique (mutex nommé), icône dans la zone de notification (`tray-icon`), fermer la fenêtre = masquer, démarrage auto (clé `HKCU\…\Run`), raccourci menu Démarrer avec AppUserModelID pour les toasts. |
 | macOS | Bundle `.app`, élément de barre de menus, politique d'activation « accessory » quand la fenêtre est masquée, ouverture à la connexion via `SMAppService`, binaire universel (arm64 + x86_64). |
-| Android | Service au premier plan `remoteMessaging` + `connectedDevice`, `NotificationListenerService`, récepteur SMS + observateur `content://mms-sms`, `TelephonyCallback`, `BOOT_COMPLETED`, exemption batterie, association `CompanionDeviceManager`. |
+| Android | Service au premier plan `remoteMessaging` + `connectedDevice` (Kotlin, sans UI) qui héberge le cœur Rust, `NotificationListenerService`, récepteur SMS + observateur `content://mms-sms`, `TelephonyCallback`, `BOOT_COMPLETED`, exemption batterie, association `CompanionDeviceManager`. L'UI Slint s'ouvre dans une activité quand l'utilisateur lance l'app. |
 | Serveur Linux | Service systemd durci (`DynamicUser`, `ProtectSystem=strict`…) ou conteneur Docker `restart: unless-stopped`. |
 
 ---
@@ -159,16 +162,16 @@ DevicesManagement/
 |---|---|---|
 | 0 — Fondations | Workspace, conventions, ADR, CI de vérification (fmt, clippy, tests) | Le dépôt compile sur les 3 OS en CI |
 | 1 — Noyau | proto, crypto, net, store, appairage ; `relaisd` minimal (hub + annuaire) ; client de test en ligne de commande | 3 clients simulés s'appairent et échangent via le serveur (tests d'intégration) |
-| 2 — Android de base | App Compose M3, service de fond, onboarding des permissions, UniFFI, scan QR, envoi des notifications | Les notifications du téléphone arrivent sur le serveur |
-| 3 — Desktop de base | Shell GPUI Kit + thème M3, navigation rail, zone de notification, démarrage auto, appairage, vues Appareils et Notifications, toasts natifs | Notifications du téléphone visibles et actionnables sur PC |
+| 2 — UI Slint de base | Écrans Material 3 partagés, navigation, appairage, vues Appareils et Notifications ; binaire desktop avec zone de notification, démarrage auto, toasts natifs | Notifications visibles et actionnables sur PC |
+| 3 — Android de base | Services Kotlin (fond, notifications), cœur Rust via JNI, UI Slint, onboarding des permissions, scan QR | Les notifications du téléphone arrivent sur le PC |
 | 4 — Messages & appels | SMS/MMS, contacts, envoi ; appels entrants, actions, journal, composition | Lire/répondre aux SMS et gérer un appel depuis le PC |
 | 5 — Fichiers | Navigation, transferts, glisser-déposer, galerie, stockage serveur | Échanger des fichiers entre tous les appareils |
-| 6 — Contrôle à distance | MediaProjection + MediaCodec → décodage matériel → rendu GPUI ; entrées via accessibilité | Piloter le téléphone depuis le PC |
+| 6 — Contrôle à distance | MediaProjection + MediaCodec → décodage matériel → rendu Slint ; entrées via accessibilité | Piloter le téléphone depuis le PC |
 | 7 — Serveur comme appareil + packaging | Métriques, alertes, fichiers serveur ; Docker, .deb, systemd, install.sh | Serveur déployable en une commande, visible dans l'app |
 | 8 — CI/CD de release | `release.yml`, signature, sommes de contrôle, mises à jour automatiques des clients | « commit + plateformes » → release publiée |
 | 9 — Optionnel | Audio d'appels (HFP), mode ADB, client Linux desktop, presse-papiers, chiffrement de bout en bout | — |
 
-Ce que je peux valider ici (conteneur Linux) : cœur, serveur, tests d'intégration, compilation GPUI sous Linux, build Android si le SDK/NDK est téléchargeable. Les builds Windows/macOS sont validés sur les runners GitHub Actions ; les tests réels sur tes appareils restent de ton côté.
+Ce que je peux valider ici (conteneur Linux) : cœur, serveur, tests d'intégration, compilation de l'UI Slint sous Linux, build Android si le SDK/NDK est téléchargeable. Les builds Windows/macOS sont validés sur les runners GitHub Actions ; les tests réels sur tes appareils restent de ton côté.
 
 ---
 
@@ -216,9 +219,11 @@ Mots-clés : `windows`, `macos`, `android`, `server`, `all` (plus tard `linux`).
 ## 10. Décisions à valider (choix par défaut entre parenthèses)
 
 1. Nom de l'application (« Relais »).
-2. Licence (MIT OR Apache-2.0, compatible GPUI Kit ; alternative AGPL-3.0 pour protéger le serveur).
+2. Licence (MIT OR Apache-2.0, compatible avec la licence libre de redevances de Slint ; alternative AGPL-3.0 pour protéger le serveur).
 3. Exposition du serveur (domaine public UDP/TCP 443 + VPN supporté).
 4. Signature : as-tu un compte Apple Developer / un certificat Windows ? (non → builds non signés, avertissements).
 5. Audio des appels sur PC (plus tard, phase 9).
 6. Contrôle à distance (mode accessibilité en V1, ADB plus tard).
 7. Client desktop Linux (pas en V1, ajout peu coûteux ensuite).
+
+Choix par défaut retenus au lancement de l'implémentation : nom « Relais », licence MIT OR Apache-2.0 (Slint sous sa licence libre de redevances), serveur exposé en 443 + VPN possible, builds non signés tant que les certificats ne sont pas fournis, audio d'appel et mode ADB en phase 9, pas de client Linux desktop en V1.

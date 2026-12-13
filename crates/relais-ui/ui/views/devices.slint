@@ -1,0 +1,177 @@
+import {
+    MaterialPalette, MaterialTypography, MaterialText, Icon, ScrollView, OutlinedCard, FilledCard,
+    TextButton, TextField, Dialog,
+} from "@material";
+import { AppState, DeviceItem } from "../state.slint";
+import { AppIcons } from "../icons.slint";
+import { PageHeader, InitialsAvatar, Helpers } from "../widgets.slint";
+
+component DeviceCard inherits OutlinedCard {
+    in property <DeviceItem> device;
+    property <bool> renaming;
+    property <bool> confirm_revoke;
+    min_width: 300px;
+    horizontal_stretch: 1;
+
+    VerticalLayout {
+        padding: 18px;
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 14px;
+            InitialsAvatar {
+                width: 48px;
+                icon: Helpers.device_icon(root.device.kind);
+                background: root.device.online ? MaterialPalette.primary_container : MaterialPalette.surface_container_highest;
+                foreground: root.device.online ? MaterialPalette.on_primary_container : MaterialPalette.outline;
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                MaterialText {
+                    text: root.device.name + (root.device.is_self ? " (cet appareil)" : "");
+                    style: MaterialTypography.title_medium;
+                    color: MaterialPalette.on_surface;
+                }
+                MaterialText {
+                    text: root.device.subtitle;
+                    style: MaterialTypography.body_small;
+                    color: MaterialPalette.on_surface_variant;
+                }
+            }
+            Rectangle { horizontal_stretch: 1; }
+            VerticalLayout {
+                alignment: start;
+                Rectangle {
+                    height: 24px;
+                    width: status.preferred_width + 20px;
+                    border_radius: 12px;
+                    background: root.device.online ? #2e7d32.with_alpha(0.15) : MaterialPalette.surface_container_highest;
+                    status := MaterialText {
+                        text: root.device.online ? "En ligne" : root.device.last_seen;
+                        style: MaterialTypography.label_medium;
+                        color: root.device.online ? #2e7d32 : MaterialPalette.on_surface_variant;
+                    }
+                }
+            }
+        }
+        if root.device.battery >= 0 : HorizontalLayout {
+            spacing: 8px;
+            Icon {
+                width: 18px;
+                source: root.device.charging ? AppIcons.battery_charging_full : root.device.battery < 20 ? AppIcons.battery_alert : AppIcons.battery_full;
+                colorize: root.device.battery < 20 ? MaterialPalette.error : MaterialPalette.on_surface_variant;
+            }
+            MaterialText {
+                text: "Batterie " + root.device.battery + " %" + (root.device.charging ? " · en charge" : "");
+                style: MaterialTypography.body_medium;
+                color: MaterialPalette.on_surface_variant;
+            }
+        }
+        for line in root.device.details : MaterialText {
+            text: line;
+            style: MaterialTypography.body_medium;
+            color: MaterialPalette.on_surface_variant;
+        }
+        if root.renaming : HorizontalLayout {
+            spacing: 8px;
+            name := TextField {
+                horizontal_stretch: 1;
+                label: "Nouveau nom";
+                accepted(text) => {
+                    if text != "" {
+                        AppState.rename_device(root.device.id, text);
+                    }
+                    root.renaming = false;
+                }
+            }
+        }
+        if root.confirm_revoke : MaterialText {
+            text: "Révoquer « " + root.device.name + " » ? Il devra être appairé de nouveau.";
+            wrap: word_wrap;
+            overflow: clip;
+            style: MaterialTypography.body_medium;
+            color: MaterialPalette.error;
+        }
+        HorizontalLayout {
+            alignment: end;
+            spacing: 4px;
+            if root.device.kind == "phone" || root.device.kind == "tablet" : TextButton {
+                text: "Faire sonner";
+                icon: AppIcons.ring_volume;
+                enabled: root.device.online;
+                clicked => {
+                    AppState.ring_device(root.device.id);
+                }
+            }
+            if !root.confirm_revoke : TextButton {
+                text: root.renaming ? "Annuler" : "Renommer";
+                icon: AppIcons.edit;
+                clicked => {
+                    root.renaming = !root.renaming;
+                }
+            }
+            if root.device.kind != "server" && !root.device.is_self && !root.confirm_revoke : TextButton {
+                text: "Révoquer";
+                icon: AppIcons.block;
+                clicked => {
+                    root.confirm_revoke = true;
+                }
+            }
+            if root.confirm_revoke : TextButton {
+                text: "Annuler";
+                clicked => {
+                    root.confirm_revoke = false;
+                }
+            }
+            if root.confirm_revoke : TextButton {
+                text: "Confirmer";
+                icon: AppIcons.block;
+                clicked => {
+                    AppState.revoke_device(root.device.id);
+                    root.confirm_revoke = false;
+                }
+            }
+        }
+    }
+}
+
+export component DevicesView {
+    VerticalLayout {
+        PageHeader {
+            title: "Appareils";
+            subtitle: "Téléphones, ordinateurs et serveur de votre flotte";
+        }
+        ScrollView {
+            VerticalLayout {
+                width: parent.width;
+                alignment: start;
+                padding_left: 24px;
+                padding_right: 24px;
+                padding_bottom: 24px;
+                spacing: 16px;
+                for d in AppState.devices : DeviceCard {
+                    device: d;
+                }
+                FilledCard {
+                    HorizontalLayout {
+                        padding: 18px;
+                        spacing: 14px;
+                        Icon {
+                            width: 24px;
+                            source: AppIcons.qr_code_2;
+                            colorize: MaterialPalette.primary;
+                        }
+                        MaterialText {
+                            text: "Pour ajouter un appareil, lancez « relaisd pair » sur le serveur puis scannez le QR code (téléphone) ou collez le lien (ordinateur).";
+                            wrap: word_wrap;
+                            overflow: clip;
+                            horizontal_stretch: 1;
+                            style: MaterialTypography.body_medium;
+                            color: MaterialPalette.on_surface_variant;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

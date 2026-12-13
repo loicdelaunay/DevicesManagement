@@ -1,0 +1,15 @@
+[package]
+name = "relais-store"
+description = "Stockage SQLite de Relais (serveur et clients)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+rusqlite.workspace = true
+anyhow.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,20 @@
+# Serveur Relais avec Docker Compose.
+#
+#   cd deploy
+#   docker compose run --rm relaisd init --public-address mon.domaine.fr:4433
+#   docker compose up -d
+#   docker compose exec relaisd relaisd pair
+services:
+  relaisd:
+    image: ghcr.io/loicdelaunay/relais-server:latest
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "4433:4433/udp"
+    volumes:
+      - relais-data:/var/lib/relais
+
+volumes:
+  relais-data:

@@ -1,0 +1,202 @@
+//! Application desktop Relais (Windows, macOS, Linux).
+//!
+//! - Une seule instance par session.
+//! - Fermer la fenêtre la masque : l'application reste dans la zone de
+//!   notification et continue de synchroniser en arrière-plan.
+//! - `--hidden` : démarrage sans fenêtre (utilisé par le lancement automatique).
+//! - `RELAIS_PROFILE` : dossier de données alternatif (tests, plusieurs profils).
+
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use anyhow::{Context, Result};
+use relais_core::Profile;
+use relais_proto::DeviceKind;
+use relais_ui::{AppState, AppWindow, Hooks};
+use slint::ComponentHandle;
+
+slint::include_modules!();
+
+const APP_NAME: &str = "Relais";
+
+struct DesktopHooks {
+    autostart: Option<auto_launch::AutoLaunch>,
+}
+
+impl DesktopHooks {
+    fn new() -> Self {
+        let autostart = std::env::current_exe().ok().and_then(|exe| {
+            let mut builder = auto_launch::AutoLaunchBuilder::new();
+            builder
+                .set_app_name(APP_NAME)
+                .set_app_path(&exe.to_string_lossy())
+                .set_args(&["--hidden"]);
+            #[cfg(target_os = "macos")]
+            builder.set_macos_launch_mode(auto_launch::MacOSLaunchMode::LaunchAgent);
+            builder.build().ok()
+        });
+        DesktopHooks { autostart }
+    }
+}
+
+impl Hooks for DesktopHooks {
+    fn platform(&self) -> &'static str {
+        std::env::consts::OS
+    }
+
+    fn device_kind(&self) -> DeviceKind {
+        DeviceKind::Desktop
+    }
+
+    fn notify(&self, title: &str, body: &str) {
+        let result = notify_rust::Notification::new()
+            .appname(APP_NAME)
+            .summary(title)
+            .body(body)
+            .show();
+        if let Err(e) = result {
+            tracing::debug!("notification système impossible : {e}");
+        }
+    }
+
+    fn set_autostart(&self, enabled: bool) -> Result<()> {
+        let launcher = self
+            .autostart
+            .as_ref()
+            .context("lancement automatique indisponible sur ce système")?;
+        if enabled {
+            launcher.enable()?;
+        } else {
+            launcher.disable()?;
+        }
+        Ok(())
+    }
+
+    fn autostart_enabled(&self) -> bool {
+        self.autostart
+            .as_ref()
+            .and_then(|l| l.is_enabled().ok())
+            .unwrap_or(false)
+    }
+}
+
+fn profile_dir() -> Result<PathBuf> {
+    if let Some(dir) = std::env::var_os("RELAIS_PROFILE") {
+        return Ok(PathBuf::from(dir));
+    }
+    let dirs = directories::ProjectDirs::from("dev", "Relais", "Relais")
+        .context("dossier de données introuvable")?;
+    Ok(dirs.data_dir().to_path_buf())
+}
+
+fn default_device_name() -> String {
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .ok()
+        .or_else(|| {
+            std::fs::read_to_string("/etc/hostname")
+                .ok()
+                .map(|s| s.trim().to_owned())
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Mon ordinateur".to_owned())
+}
+
+fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env("RELAIS_LOG")
+                .unwrap_or_else(|_| "info,quinn=warn".into()),
+        )
+        .init();
+    let hidden = std::env::args().any(|a| a == "--hidden");
+    let dir = profile_dir()?;
+
+    let instance = single_instance::SingleInstance::new(&format!(
+        "relais-desktop-{}",
+        relais_crypto_free_hash(&dir.to_string_lossy())
+    ))?;
+    if !instance.is_single() {
+        eprintln!("Relais est déjà lancé (voir la zone de notification).");
+        return Ok(());
+    }
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .thread_name("relais-net")
+        .enable_all()
+        .build()?;
+
+    let ui = AppWindow::new()?;
+    ui.set_default_device_name(default_device_name().into());
+    // Aide au développement : page affichée au démarrage (captures d'écran, tests).
+    if let Some(page) = std::env::var("RELAIS_UI_PAGE")
+        .ok()
+        .and_then(|p| p.parse().ok())
+    {
+        ui.set_page(page);
+    }
+    relais_ui::bind(
+        &ui,
+        Profile::new(&dir),
+        runtime.handle().clone(),
+        Arc::new(DesktopHooks::new()),
+    );
+
+    // Fermer la fenêtre = la masquer ; l'application continue en arrière-plan.
+    ui.window()
+        .on_close_requested(|| slint::CloseRequestResponse::HideWindow);
+
+    let tray = AppTray::new()?;
+    {
+        let weak = ui.as_weak();
+        tray.on_show_window(move || {
+            if let Some(ui) = weak.upgrade() {
+                let _ = ui.show();
+            }
+        });
+    }
+    tray.on_quit(|| {
+        let _ = slint::quit_event_loop();
+    });
+    {
+        // Reflète l'état de connexion dans l'infobulle de l'icône.
+        let tray_weak = tray.as_weak();
+        let ui_weak = ui.as_weak();
+        let timer = slint::Timer::default();
+        timer.start(
+            slint::TimerMode::Repeated,
+            std::time::Duration::from_secs(2),
+            move || {
+                if let (Some(tray), Some(ui)) = (tray_weak.upgrade(), ui_weak.upgrade()) {
+                    let status = match ui.global::<AppState>().get_connection().as_str() {
+                        "connected" => "connecté",
+                        "connecting" => "connexion…",
+                        "revoked" => "appareil révoqué",
+                        _ => "hors ligne",
+                    };
+                    tray.set_status(status.into());
+                }
+            },
+        );
+        std::mem::forget(timer);
+    }
+
+    if !hidden {
+        ui.show()?;
+    }
+    slint::run_event_loop_until_quit()?;
+    drop(tray);
+    drop(ui);
+    runtime.shutdown_timeout(std::time::Duration::from_secs(2));
+    Ok(())
+}
+
+/// Petit hachage stable (FNV-1a) pour nommer le verrou d'instance unique par profil.
+fn relais_crypto_free_hash(text: &str) -> u64 {
+    text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}

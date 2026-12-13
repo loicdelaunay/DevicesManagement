@@ -1,0 +1,212 @@
+import {
+    MaterialPalette, MaterialTypography, MaterialText, Icon, FilledCard, OutlinedCard,
+    TonalButton, ScrollView,
+} from "@material";
+import { AppState } from "../state.slint";
+import { AppIcons } from "../icons.slint";
+import { PageHeader, InitialsAvatar, Helpers } from "../widgets.slint";
+
+component StatCard inherits FilledCard {
+    in property <image> icon;
+    in property <string> value;
+    in property <string> label;
+    in property <color> accent: MaterialPalette.primary;
+    horizontal_stretch: 1;
+    min_height: 112px;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 8px;
+        HorizontalLayout {
+            alignment: start;
+            Icon {
+                width: 24px;
+                source: root.icon;
+                colorize: root.accent;
+            }
+        }
+        MaterialText {
+            text: root.value;
+            style: MaterialTypography.headline_medium;
+            color: MaterialPalette.on_surface;
+        }
+        MaterialText {
+            text: root.label;
+            style: MaterialTypography.label_large;
+            color: MaterialPalette.on_surface_variant;
+        }
+    }
+}
+
+export component HomeView {
+    callback navigate(page: int);
+
+    VerticalLayout {
+        PageHeader {
+            title: "Bonjour";
+            subtitle: AppState.phone_id != "" ? "Votre téléphone : " + AppState.phone_name : "Aucun téléphone appairé pour l'instant";
+        }
+        ScrollView {
+            VerticalLayout {
+                width: parent.width;
+                alignment: start;
+                padding_left: 24px;
+                padding_right: 24px;
+                padding_bottom: 24px;
+                spacing: 16px;
+
+                // Carte du téléphone
+                FilledCard {
+                    HorizontalLayout {
+                        padding: 20px;
+                        spacing: 16px;
+                        InitialsAvatar {
+                            width: 56px;
+                            icon: AppIcons.mobile;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 4px;
+                            MaterialText {
+                                text: AppState.phone_id != "" ? AppState.phone_name : "Appairez votre téléphone";
+                                style: MaterialTypography.title_large;
+                                color: MaterialPalette.on_surface;
+                            }
+                            MaterialText {
+                                text: AppState.phone_id == ""
+                                    ? "Installez Relais sur Android puis scannez le QR code donné par `relaisd pair`."
+                                    : AppState.phone_online
+                                        ? (AppState.phone_battery >= 0 ? "En ligne · batterie " + AppState.phone_battery + " %" : "En ligne")
+                                        : "Hors ligne : les actions seront envoyées à sa reconnexion";
+                                style: MaterialTypography.body_medium;
+                                color: MaterialPalette.on_surface_variant;
+                                wrap: word_wrap;
+                            }
+                        }
+                        Rectangle { horizontal_stretch: 1; }
+                        if AppState.phone_id != "" : VerticalLayout {
+                            alignment: center;
+                            TonalButton {
+                                text: "Faire sonner";
+                                icon: AppIcons.ring_volume;
+                                clicked => {
+                                    AppState.ring_device(AppState.phone_id);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 16px;
+                    StatCard {
+                        icon: AppIcons.chat;
+                        value: AppState.unread_count;
+                        label: "Messages non lus";
+                        clickable: true;
+                        clicked => {
+                            root.navigate(1);
+                        }
+                    }
+                    StatCard {
+                        icon: AppIcons.call_missed;
+                        value: AppState.missed_calls;
+                        label: "Appels manqués";
+                        accent: MaterialPalette.error;
+                        clickable: true;
+                        clicked => {
+                            root.navigate(2);
+                        }
+                    }
+                    StatCard {
+                        icon: AppIcons.notifications;
+                        value: AppState.notifications.length;
+                        label: "Notifications";
+                        accent: MaterialPalette.tertiary;
+                        clickable: true;
+                        clicked => {
+                            root.navigate(3);
+                        }
+                    }
+                }
+
+                MaterialText {
+                    text: "Dernières notifications";
+                    style: MaterialTypography.title_medium;
+                    color: MaterialPalette.on_surface;
+                }
+                if AppState.notifications.length == 0 : MaterialText {
+                    text: "Rien de nouveau.";
+                    style: MaterialTypography.body_medium;
+                    color: MaterialPalette.on_surface_variant;
+                }
+                for n[i] in AppState.notifications : OutlinedCard {
+                    visible: i < 4;
+                    height: i < 4 ? self.preferred_height : 0;
+                    HorizontalLayout {
+                        padding: 14px;
+                        spacing: 14px;
+                        InitialsAvatar {
+                            width: 36px;
+                            icon: n.from_server ? AppIcons.dns : AppIcons.notifications;
+                            background: MaterialPalette.secondary_container;
+                            foreground: MaterialPalette.on_secondary_container;
+                        }
+                        VerticalLayout {
+                            horizontal_stretch: 1;
+                            spacing: 2px;
+                            MaterialText {
+                                text: n.app + " · " + n.title;
+                                style: MaterialTypography.title_small;
+                                color: MaterialPalette.on_surface;
+                            }
+                            MaterialText {
+                                text: n.text;
+                                style: MaterialTypography.body_medium;
+                                color: MaterialPalette.on_surface_variant;
+                            }
+                        }
+                        MaterialText {
+                            horizontal_stretch: 0;
+                            text: n.time;
+                            style: MaterialTypography.label_medium;
+                            color: MaterialPalette.on_surface_variant;
+                        }
+                    }
+                }
+
+                MaterialText {
+                    text: "Mes appareils";
+                    style: MaterialTypography.title_medium;
+                    color: MaterialPalette.on_surface;
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    alignment: start;
+                    for d in AppState.devices : OutlinedCard {
+                        clickable: true;
+                        clicked => {
+                            root.navigate(6);
+                        }
+                        HorizontalLayout {
+                            padding: 12px;
+                            spacing: 10px;
+                            Icon {
+                                width: 20px;
+                                y: (parent.height - self.height) / 2;
+                                source: Helpers.device_icon(d.kind);
+                                colorize: d.online ? MaterialPalette.primary : MaterialPalette.outline;
+                            }
+                            MaterialText {
+                                vertical_alignment: center;
+                                text: d.name;
+                                style: MaterialTypography.label_large;
+                                color: MaterialPalette.on_surface;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

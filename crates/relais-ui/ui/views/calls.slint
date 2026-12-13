@@ -1,0 +1,209 @@
+import {
+    MaterialPalette, MaterialTypography, MaterialText, Icon, ScrollView, TextField, FilledButton,
+    OutlinedCard, VerticalDivider,
+} from "@material";
+import { AppState } from "../state.slint";
+import { AppIcons } from "../icons.slint";
+import { PageHeader, EmptyState, InitialsAvatar } from "../widgets.slint";
+
+component CallRow {
+    in property <string> name;
+    in property <string> number;
+    in property <string> status;
+    in property <string> time;
+    in property <string> kind;
+    callback call_back();
+    height: 64px;
+
+    Rectangle {
+        x: 8px;
+        width: parent.width - 16px;
+        border_radius: 16px;
+        background: touch.has_hover ? MaterialPalette.surface_container_high : transparent;
+    }
+    touch := TouchArea {
+        double_clicked => {
+            root.call_back();
+        }
+    }
+    HorizontalLayout {
+        padding_left: 20px;
+        padding_right: 20px;
+        spacing: 14px;
+        VerticalLayout {
+            alignment: center;
+            Icon {
+                width: 22px;
+                source: root.kind == "missed" ? AppIcons.call_missed : root.kind == "outgoing" ? AppIcons.call_made : AppIcons.call_received;
+                colorize: root.kind == "missed" ? MaterialPalette.error : MaterialPalette.on_surface_variant;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal_stretch: 1;
+            spacing: 2px;
+            MaterialText {
+                text: root.name;
+                style: MaterialTypography.body_large;
+                color: root.kind == "missed" ? MaterialPalette.error : MaterialPalette.on_surface;
+            }
+            MaterialText {
+                text: root.status;
+                style: MaterialTypography.body_medium;
+                color: MaterialPalette.on_surface_variant;
+            }
+        }
+        MaterialText {
+            vertical_alignment: center;
+            horizontal_stretch: 0;
+            text: root.time;
+            style: MaterialTypography.label_medium;
+            color: MaterialPalette.on_surface_variant;
+        }
+    }
+}
+
+export component CallsView {
+    HorizontalLayout {
+        VerticalLayout {
+            horizontal_stretch: 1;
+            PageHeader {
+                title: "Appels";
+                subtitle: "Double-cliquez sur un appel pour rappeler.";
+            }
+            if AppState.calls.length == 0 : EmptyState {
+                icon: AppIcons.call;
+                title: "Aucun appel";
+                text: "Le journal d'appels du téléphone apparaîtra ici.";
+            }
+            if AppState.calls.length > 0 : ScrollView {
+                VerticalLayout {
+                    width: parent.width;
+                    alignment: start;
+                    for c in AppState.calls : CallRow {
+                        name: c.name;
+                        number: c.number;
+                        status: c.status;
+                        time: c.time;
+                        kind: c.kind;
+                        call_back => {
+                            AppState.dial(c.number);
+                        }
+                    }
+                }
+            }
+        }
+        VerticalDivider { }
+        // Pavé de numérotation
+        VerticalLayout {
+            width: 320px;
+            padding: 24px;
+            spacing: 16px;
+            alignment: start;
+            MaterialText {
+                text: "Composer";
+                style: MaterialTypography.title_large;
+                color: MaterialPalette.on_surface;
+            }
+            MaterialText {
+                text: "L'appel est passé par votre téléphone ; le son reste sur le téléphone.";
+                wrap: word_wrap;
+                overflow: clip;
+                style: MaterialTypography.body_medium;
+                color: MaterialPalette.on_surface_variant;
+            }
+            number := TextField {
+                label: "Numéro";
+                leading_icon: AppIcons.dialpad;
+                accepted(text) => {
+                    if text != "" {
+                        AppState.dial(text);
+                    }
+                }
+            }
+            FilledButton {
+                text: "Appeler";
+                icon: AppIcons.call;
+                enabled: number.text != "" && AppState.phone_id != "";
+                clicked => {
+                    AppState.dial(number.text);
+                }
+            }
+        }
+    }
+}
+
+// Bandeau d'appel entrant, affiché par-dessus toutes les pages.
+export component IncomingCallBanner inherits Rectangle {
+    height: 88px;
+    border_radius: 28px;
+    background: MaterialPalette.inverse_surface;
+
+    HorizontalLayout {
+        padding_left: 20px;
+        padding_right: 16px;
+        spacing: 16px;
+        VerticalLayout {
+            alignment: center;
+            InitialsAvatar {
+                width: 48px;
+                icon: AppIcons.phone_in_talk;
+                background: MaterialPalette.primary;
+                foreground: MaterialPalette.on_primary;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            MaterialText {
+                text: AppState.ringing_call.kind == "active" ? "Appel en cours" : "Appel entrant";
+                style: MaterialTypography.label_large;
+                color: MaterialPalette.inverse_on_surface.with_alpha(0.8);
+            }
+            MaterialText {
+                text: AppState.ringing_call.name;
+                style: MaterialTypography.title_large;
+                color: MaterialPalette.inverse_on_surface;
+            }
+        }
+        Rectangle { horizontal_stretch: 1; }
+        if AppState.ringing_call.kind == "ringing" : VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 56px;
+                height: 56px;
+                border_radius: 28px;
+                background: answer.has_hover ? #43a047 : #2e7d32;
+                answer := TouchArea {
+                    clicked => {
+                        AppState.call_action("answer");
+                    }
+                }
+                Icon {
+                    width: 26px;
+                    source: AppIcons.call;
+                    colorize: white;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 56px;
+                height: 56px;
+                border_radius: 28px;
+                background: decline.has_hover ? MaterialPalette.error.brighter(0.2) : MaterialPalette.error;
+                decline := TouchArea {
+                    clicked => {
+                        AppState.call_action(AppState.ringing_call.kind == "ringing" ? "reject" : "hangup");
+                    }
+                }
+                Icon {
+                    width: 26px;
+                    source: AppIcons.call_end;
+                    colorize: MaterialPalette.on_error;
+                }
+            }
+        }
+    }
+}

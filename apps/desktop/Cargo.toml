@@ -1,0 +1,47 @@
+[package]
+name = "relais-desktop"
+description = "Application desktop Relais (Windows, macOS, Linux)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "relais-desktop"
+path = "src/main.rs"
+
+[features]
+default = ["femtovg"]
+# Rendu OpenGL léger (aucune dépendance à télécharger au build).
+femtovg = ["slint/renderer-femtovg"]
+# Rendu Skia : meilleure qualité de texte, utilisé pour les releases Windows/macOS.
+skia = ["slint/renderer-skia"]
+
+[dependencies]
+relais-core.workspace = true
+relais-ui.workspace = true
+relais-proto.workspace = true
+slint = { workspace = true, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "system-tray"] }
+tokio.workspace = true
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+directories.workspace = true
+notify-rust.workspace = true
+auto-launch.workspace = true
+single-instance.workspace = true
+
+[build-dependencies]
+slint-build.workspace = true
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[package.metadata.bundle]
+name = "Relais"
+identifier = "dev.relais.desktop"
+icon = ["assets/icon.png"]
+category = "public.app-category.utilities"
+short_description = "Notifications, messages, appels et fichiers de votre téléphone sur l'ordinateur"
+osx_minimum_system_version = "11.0"

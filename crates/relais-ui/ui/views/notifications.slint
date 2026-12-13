@@ -1,0 +1,129 @@
+import {
+    MaterialPalette, MaterialTypography, MaterialText, Icon, ScrollView, OutlinedCard, TextField,
+    TextButton, IconButton, TonalButton,
+} from "@material";
+import { AppState, NotificationItem } from "../state.slint";
+import { AppIcons } from "../icons.slint";
+import { PageHeader, EmptyState, InitialsAvatar } from "../widgets.slint";
+
+component NotificationCard inherits OutlinedCard {
+    in property <NotificationItem> item;
+    property <bool> replying;
+
+    VerticalLayout {
+        padding: 16px;
+        spacing: 10px;
+        HorizontalLayout {
+            spacing: 14px;
+            VerticalLayout {
+                alignment: start;
+                InitialsAvatar {
+                    width: 40px;
+                    icon: root.item.from_server ? AppIcons.dns : AppIcons.notifications;
+                    background: root.item.from_server ? MaterialPalette.tertiary_container : MaterialPalette.secondary_container;
+                    foreground: root.item.from_server ? MaterialPalette.on_tertiary_container : MaterialPalette.on_secondary_container;
+                }
+            }
+            VerticalLayout {
+                horizontal_stretch: 1;
+                spacing: 2px;
+                MaterialText {
+                    text: root.item.app + " · " + root.item.device + " · " + root.item.time;
+                    style: MaterialTypography.label_medium;
+                    color: MaterialPalette.on_surface_variant;
+                }
+                MaterialText {
+                    text: root.item.title;
+                    style: MaterialTypography.title_medium;
+                    color: MaterialPalette.on_surface;
+                }
+                MaterialText {
+                    text: root.item.text;
+                    wrap: word_wrap;
+                    overflow: clip;
+                    style: MaterialTypography.body_medium;
+                    color: MaterialPalette.on_surface_variant;
+                }
+            }
+            VerticalLayout {
+                alignment: start;
+                IconButton {
+                    icon: AppIcons.close;
+                    tooltip: "Ignorer";
+                    clicked => {
+                        AppState.dismiss_notification(root.item.origin, root.item.key);
+                    }
+                }
+            }
+        }
+        if root.item.reply_action != "" && !root.replying : HorizontalLayout {
+            alignment: end;
+            TextButton {
+                text: "Répondre";
+                icon: AppIcons.reply;
+                clicked => {
+                    root.replying = true;
+                }
+            }
+        }
+        if root.replying : HorizontalLayout {
+            spacing: 8px;
+            reply := TextField {
+                horizontal_stretch: 1;
+                placeholder_text: "Votre réponse";
+                accepted(text) => {
+                    if text != "" {
+                        AppState.reply_notification(root.item.origin, root.item.key, root.item.reply_action, text);
+                        root.replying = false;
+                    }
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                TonalButton {
+                    text: "Envoyer";
+                    icon: AppIcons.send;
+                    enabled: reply.text != "";
+                    clicked => {
+                        AppState.reply_notification(root.item.origin, root.item.key, root.item.reply_action, reply.text);
+                        root.replying = false;
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component NotificationsView {
+    VerticalLayout {
+        PageHeader {
+            title: "Notifications";
+            subtitle: AppState.notifications.length + " notification(s)";
+            if AppState.notifications.length > 0 : TextButton {
+                text: "Tout effacer";
+                icon: AppIcons.delete;
+                clicked => {
+                    AppState.clear_notifications();
+                }
+            }
+        }
+        if AppState.notifications.length == 0 : EmptyState {
+            icon: AppIcons.notifications_off;
+            title: "Aucune notification";
+            text: "Les notifications du téléphone et du serveur s'afficheront ici.";
+        }
+        if AppState.notifications.length > 0 : ScrollView {
+            VerticalLayout {
+                width: parent.width;
+                alignment: start;
+                padding_left: 24px;
+                padding_right: 24px;
+                padding_bottom: 24px;
+                spacing: 12px;
+                for n in AppState.notifications : NotificationCard {
+                    item: n;
+                }
+            }
+        }
+    }
+}
