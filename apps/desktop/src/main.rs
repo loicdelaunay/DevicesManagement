@@ -24,6 +24,18 @@ const APP_NAME: &str = "Relais";
 struct DesktopHooks {
     autostart: Option<auto_launch::AutoLaunch>,
     clipboard: std::sync::Mutex<Option<arboard::Clipboard>>,
+    /// Icône de la zone de notification (créée après l'interface).
+    tray: std::sync::Mutex<Option<slint::Weak<AppTray>>>,
+}
+
+/// Infobulle de l'icône de la zone de notification.
+fn tray_status(connection: &str) -> &'static str {
+    match connection {
+        "connected" => "connecté",
+        "connecting" => "connexion…",
+        "revoked" => "appareil révoqué",
+        _ => "hors ligne",
+    }
 }
 
 impl DesktopHooks {
@@ -41,6 +53,7 @@ impl DesktopHooks {
         DesktopHooks {
             autostart,
             clipboard: std::sync::Mutex::new(None),
+            tray: std::sync::Mutex::new(None),
         }
     }
 
@@ -77,6 +90,13 @@ impl Hooks for DesktopHooks {
 
     fn device_kind(&self) -> DeviceKind {
         DeviceKind::Desktop
+    }
+
+    fn connection_changed(&self, state: &str) {
+        let tray = self.tray.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(tray) = tray.as_ref().and_then(|t| t.upgrade()) {
+            tray.set_status(tray_status(state).into());
+        }
     }
 
     fn notify(&self, title: &str, body: &str) {
@@ -217,11 +237,12 @@ fn main() -> Result<()> {
     }) {
         ui.window().set_size(slint::LogicalSize::new(w, h));
     }
+    let hooks = Arc::new(DesktopHooks::new());
     relais_ui::bind(
         &ui,
         Profile::new(&dir),
         runtime.handle().clone(),
-        Arc::new(DesktopHooks::new()),
+        hooks.clone(),
     );
 
     // Fermer la fenêtre = la masquer ; l'application continue en arrière-plan.
@@ -240,28 +261,9 @@ fn main() -> Result<()> {
     tray.on_quit(|| {
         let _ = slint::quit_event_loop();
     });
-    {
-        // Reflète l'état de connexion dans l'infobulle de l'icône.
-        let tray_weak = tray.as_weak();
-        let ui_weak = ui.as_weak();
-        let timer = slint::Timer::default();
-        timer.start(
-            slint::TimerMode::Repeated,
-            std::time::Duration::from_secs(2),
-            move || {
-                if let (Some(tray), Some(ui)) = (tray_weak.upgrade(), ui_weak.upgrade()) {
-                    let status = match ui.global::<AppState>().get_connection().as_str() {
-                        "connected" => "connecté",
-                        "connecting" => "connexion…",
-                        "revoked" => "appareil révoqué",
-                        _ => "hors ligne",
-                    };
-                    tray.set_status(status.into());
-                }
-            },
-        );
-        std::mem::forget(timer);
-    }
+    // L'infobulle de l'icône suit l'état de connexion (mise à jour sur changement).
+    tray.set_status(tray_status(&ui.global::<AppState>().get_connection()).into());
+    *hooks.tray.lock().unwrap_or_else(|e| e.into_inner()) = Some(tray.as_weak());
 
     if !hidden {
         ui.show()?;

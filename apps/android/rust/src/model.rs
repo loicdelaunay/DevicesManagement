@@ -5,8 +5,9 @@
 
 use anyhow::{Result, bail};
 use relais_proto::{
-    CallAction, CallEvent, CallState, Command, DeviceStatus, NotificationAction,
-    NotificationPosted, NotificationRemoved, SmsMessage, command, event,
+    CallAction, CallEvent, CallState, Command, DeviceStatus, GlobalAction, InputEvent,
+    NotificationAction, NotificationPosted, NotificationRemoved, SmsMessage, command, event,
+    input_event,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -196,11 +197,38 @@ pub fn command_to_platform(cmd: &Command) -> Option<PlatformCommand> {
         }
         command::Body::Dial(d) => ("dial", json!({ "number": d.number, "simSlot": d.sim_slot })),
         command::Body::Ring(_) => ("ring", json!({})),
+        command::Body::SetClipboard(c) => ("set_clipboard", json!({ "text": c.text })),
     };
     Some(PlatformCommand {
         kind,
         json: value.to_string(),
     })
+}
+
+/// Geste ou saisie reçu du PC, pour le service d'accessibilité.
+/// Coordonnées normalisées entre 0 et 1 (relatives à l'écran capturé).
+pub fn input_to_json(input: &InputEvent) -> Option<String> {
+    let value = match input.kind.as_ref()? {
+        input_event::Kind::Tap(t) => json!({ "type": "tap", "x": t.x, "y": t.y }),
+        input_event::Kind::LongPress(t) => json!({ "type": "long_press", "x": t.x, "y": t.y }),
+        input_event::Kind::Swipe(s) => json!({
+            "type": "swipe", "x1": s.x1, "y1": s.y1, "x2": s.x2, "y2": s.y2,
+            "durationMs": s.duration_ms,
+        }),
+        input_event::Kind::Global(g) => {
+            let action = match GlobalAction::try_from(*g).ok()? {
+                GlobalAction::Back => "back",
+                GlobalAction::Home => "home",
+                GlobalAction::Recents => "recents",
+                GlobalAction::Notifications => "notifications",
+                GlobalAction::LockScreen => "lock_screen",
+                GlobalAction::Unspecified => return None,
+            };
+            json!({ "type": "global", "action": action })
+        }
+        input_event::Kind::Text(text) => json!({ "type": "text", "text": text }),
+    };
+    Some(value.to_string())
 }
 
 #[cfg(test)]
@@ -244,6 +272,36 @@ mod tests {
         assert!(matches!(body, event::Body::Call(ref c) if c.state == CallState::Missed as i32));
         assert!(event_from_json("call", r#"{"state":"bizarre"}"#).is_err());
         assert!(event_from_json("inconnu", "{}").is_err());
+    }
+
+    #[test]
+    fn input_json() {
+        use relais_proto::{Swipe, Tap};
+        let tap = InputEvent {
+            kind: Some(input_event::Kind::Tap(Tap { x: 0.5, y: 0.25 })),
+        };
+        let v: serde_json::Value = serde_json::from_str(&input_to_json(&tap).unwrap()).unwrap();
+        assert_eq!(v["type"], "tap");
+        assert_eq!(v["y"], 0.25);
+        let swipe = InputEvent {
+            kind: Some(input_event::Kind::Swipe(Swipe {
+                x1: 0.1,
+                y1: 0.9,
+                x2: 0.1,
+                y2: 0.2,
+                duration_ms: 300,
+            })),
+        };
+        assert!(
+            input_to_json(&swipe)
+                .unwrap()
+                .contains("\"durationMs\":300")
+        );
+        let back = InputEvent {
+            kind: Some(input_event::Kind::Global(GlobalAction::Back as i32)),
+        };
+        assert!(input_to_json(&back).unwrap().contains("\"back\""));
+        assert!(input_to_json(&InputEvent { kind: None }).is_none());
     }
 
     #[test]

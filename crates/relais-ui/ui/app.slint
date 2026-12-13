@@ -52,6 +52,9 @@ export component AppWindow inherits MaterialWindow {
         if root.page == 4 {
             AppState.files_refresh();
         }
+        if root.page == 7 || root.page == 8 {
+            AppState.platform_resumed();
+        }
     }
 
     property <int> theme_mode: AppState.theme_mode;

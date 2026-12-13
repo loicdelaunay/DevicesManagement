@@ -43,6 +43,9 @@ pub struct ClientOptions {
     /// Dossier où arrivent les fichiers envoyés par les autres appareils
     /// (par défaut `inbox/` dans le dossier de l'appareil).
     pub inbox_dir: Option<PathBuf>,
+    /// Appareil sur batterie (téléphone) : maintien de connexion espacé et
+    /// reconnexions moins fréquentes quand le serveur est injoignable.
+    pub low_power: bool,
 }
 
 impl Default for ClientOptions {
@@ -52,6 +55,7 @@ impl Default for ClientOptions {
             platform: std::env::consts::OS.to_owned(),
             shared_dir: None,
             inbox_dir: None,
+            low_power: false,
         }
     }
 }
@@ -475,14 +479,21 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Request>) {
                 }
             }
         }
-        backoff = (backoff * 2).min(Duration::from_secs(60));
+        // Serveur injoignable : sur batterie, on espace davantage les tentatives
+        // (le retour du réseau déclenche de toute façon une reconnexion immédiate).
+        let max_backoff = if inner.options.low_power { 300 } else { 60 };
+        backoff = (backoff * 2).min(Duration::from_secs(max_backoff));
     }
 }
 
-async fn connect_any(addresses: &[String], tls: &ClientTls) -> Result<ClientConnection> {
+async fn connect_any(
+    addresses: &[String],
+    tls: &ClientTls,
+    profile: relais_net::LinkProfile,
+) -> Result<ClientConnection> {
     let mut last = anyhow!("aucune adresse de serveur configurée");
     for address in addresses {
-        match relais_net::connect(address, tls).await {
+        match relais_net::connect_with(address, tls, profile).await {
             Ok(c) => return Ok(c),
             Err(e) => last = e,
         }
@@ -503,7 +514,12 @@ async fn session(
     rx: &mut mpsc::UnboundedReceiver<Request>,
 ) -> Result<SessionEnd> {
     let tls = inner.profile.client_tls()?;
-    let conn = connect_any(&inner.config.server_addresses, &tls).await?;
+    let profile = if inner.options.low_power {
+        relais_net::LinkProfile::LowPower
+    } else {
+        relais_net::LinkProfile::Standard
+    };
+    let conn = connect_any(&inner.config.server_addresses, &tls, profile).await?;
     let mut stream = FramedStream::open(&conn.connection).await?;
     stream
         .send(&Frame::new(frame::Body::Hello(Hello {

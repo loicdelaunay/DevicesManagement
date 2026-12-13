@@ -4,17 +4,34 @@
 //! qu'afficher l'état et envoyer des actions. Les commandes reçues du serveur
 //! sont exécutées par le code Kotlin, jamais par l'interface.
 
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 use relais_core::{Client, ClientOptions, Profile};
 use relais_proto::DeviceKind;
-use relais_ui::{Hooks, Permission};
+use relais_ui::{Hooks, NotificationSharing, Permission, SharedApp};
 use serde::Deserialize;
+use serde_json::json;
 use tokio::runtime::Handle;
 
 use crate::bridge;
 use crate::core::Core;
+
+/// Fenêtre de l'interface, pour la prévenir d'un retour au premier plan.
+static WINDOW: Mutex<Option<slint::Weak<relais_ui::AppWindow>>> = Mutex::new(None);
+
+/// L'activité revient au premier plan : l'interface relit les autorisations
+/// et réglages (accordés entre-temps dans les écrans système).
+pub fn resumed() {
+    let weak = WINDOW.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(weak) = weak {
+        let _ = weak.upgrade_in_event_loop(|ui| {
+            use slint::ComponentHandle;
+            ui.global::<relais_ui::AppState>().invoke_platform_resumed();
+        });
+    }
+}
 
 pub struct AndroidHooks {
     pub core: &'static Core,
@@ -27,6 +44,43 @@ struct PermissionJson {
     #[serde(default)]
     description: String,
     granted: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SharedAppJson {
+    package: String,
+    #[serde(default)]
+    name: String,
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+struct SharingJson {
+    enabled: bool,
+    #[serde(default)]
+    apps: Vec<SharedAppJson>,
+}
+
+/// Décode les réglages de partage des notifications renvoyés par Kotlin.
+pub fn parse_sharing(json: &str) -> Option<NotificationSharing> {
+    let parsed: SharingJson = serde_json::from_str(json).ok()?;
+    Some(NotificationSharing {
+        enabled: parsed.enabled,
+        apps: parsed
+            .apps
+            .into_iter()
+            .map(|a| SharedApp {
+                name: if a.name.is_empty() {
+                    a.package.clone()
+                } else {
+                    a.name
+                },
+                package: a.package,
+                enabled: a.enabled,
+            })
+            .collect(),
+    })
 }
 
 /// Décode la liste d'autorisations renvoyée par Kotlin.
@@ -80,6 +134,47 @@ impl Hooks for AndroidHooks {
     fn request_permission(&self, id: &str) {
         bridge::upcall("openSettings", &[id]);
     }
+
+    fn file_areas(&self) -> (Option<PathBuf>, Option<PathBuf>) {
+        self.core.file_areas()
+    }
+
+    fn downloads_dir(&self) -> Option<PathBuf> {
+        self.core.file_areas().1
+    }
+
+    // Les fichiers reçus sont signalés à Kotlin par le cœur (indexation, notification).
+
+    fn read_clipboard(&self) -> Option<String> {
+        bridge::query("clipboard", "").filter(|t| !t.is_empty())
+    }
+
+    fn set_clipboard(&self, text: &str) -> Result<()> {
+        bridge::upcall(
+            "onEvent",
+            &["set_clipboard", &json!({ "text": text }).to_string()],
+        );
+        Ok(())
+    }
+
+    fn notification_sharing(&self) -> Option<NotificationSharing> {
+        parse_sharing(&bridge::query("notification_sharing", "")?)
+    }
+
+    fn set_notification_sharing(&self, enabled: bool) {
+        let data = json!({ "enabled": enabled }).to_string();
+        bridge::upcall("onEvent", &["set_notification_sharing", &data]);
+    }
+
+    fn set_notification_app(&self, package: &str, enabled: bool) {
+        let data = json!({ "package": package, "enabled": enabled }).to_string();
+        bridge::upcall("onEvent", &["set_notification_app", &data]);
+    }
+
+    fn set_all_notification_apps(&self, enabled: bool) {
+        let data = json!({ "enabled": enabled }).to_string();
+        bridge::upcall("onEvent", &["set_all_notification_apps", &data]);
+    }
 }
 
 /// Point d'entrée de l'activité native (appelé par android-activity).
@@ -124,6 +219,7 @@ fn android_main(app: slint::android::AndroidApp) {
         core.handle(),
         Arc::new(AndroidHooks { core }),
     );
+    *WINDOW.lock().unwrap_or_else(|e| e.into_inner()) = Some(ui.as_weak());
     if let Err(e) = ui.run() {
         log::error!("boucle de l'interface : {e}");
     }
@@ -143,5 +239,18 @@ mod tests {
         assert!(!list[0].granted);
         assert_eq!(list[1].description, "");
         assert!(parse_permissions("pas du json").is_empty());
+    }
+
+    #[test]
+    fn sharing_is_parsed() {
+        let sharing = parse_sharing(
+            r#"{"enabled":false,"apps":[{"package":"com.whatsapp","name":"WhatsApp","enabled":true},
+                {"package":"org.sans.nom","enabled":false}]}"#,
+        )
+        .unwrap();
+        assert!(!sharing.enabled);
+        assert_eq!(sharing.apps.len(), 2);
+        assert_eq!(sharing.apps[1].name, "org.sans.nom");
+        assert!(parse_sharing("[]").is_none());
     }
 }

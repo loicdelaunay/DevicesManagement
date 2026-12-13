@@ -16,6 +16,7 @@ class RelaisApp : Application() {
         // Initialise le cœur Rust (et le client si l'appareil est appairé) dès le
         // démarrage du processus, quel que soit le composant qui l'a lancé.
         RelaisNative.nativeInit(dir.absolutePath)
+        Files.configure(this)
     }
 
     /** Relance le processus (interface Slint recréée dans un processus déjà initialisé). */

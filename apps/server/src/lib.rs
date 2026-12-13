@@ -935,6 +935,36 @@ struct Metrics {
     data_dir: std::path::PathBuf,
     status: DeviceStatus,
     disk_alert: bool,
+    /// Dernier état diffusé aux appareils, et quand.
+    published: Option<(DeviceStatus, Instant)>,
+}
+
+/// Mesures du serveur : relevées toutes les minutes, diffusées seulement quand
+/// elles changent nettement (au plus une fois toutes les 5 min, et au moins une
+/// fois par heure), pour ne pas réveiller les téléphones pour rien.
+const METRICS_PERIOD: Duration = Duration::from_secs(60);
+const METRICS_MIN_GAP: Duration = Duration::from_secs(300);
+const METRICS_MAX_GAP: Duration = Duration::from_secs(3600);
+
+/// Différence assez nette pour mériter une diffusion.
+fn significant_change(old: &DeviceStatus, new: &DeviceStatus) -> bool {
+    fn ratio(part: u64, total: u64) -> f64 {
+        if total == 0 {
+            0.0
+        } else {
+            part as f64 / total as f64
+        }
+    }
+    let cpu = (old.cpu_percent.unwrap_or(0.0) - new.cpu_percent.unwrap_or(0.0)).abs() >= 25.0;
+    let memory = (ratio(old.memory_used_bytes, old.memory_total_bytes)
+        - ratio(new.memory_used_bytes, new.memory_total_bytes))
+    .abs()
+        >= 0.10;
+    let storage = (ratio(old.storage_free_bytes, old.storage_total_bytes)
+        - ratio(new.storage_free_bytes, new.storage_total_bytes))
+    .abs()
+        >= 0.01;
+    cpu || memory || storage
 }
 
 impl Metrics {
@@ -946,6 +976,7 @@ impl Metrics {
                 .unwrap_or_else(|_| data_dir.to_owned()),
             status: DeviceStatus::default(),
             disk_alert: false,
+            published: None,
         }
     }
 
@@ -980,12 +1011,23 @@ impl Metrics {
 }
 
 async fn metrics_loop(shared: Arc<Shared>) {
-    let mut interval = tokio::time::interval(Duration::from_secs(30));
+    let mut interval = tokio::time::interval(METRICS_PERIOD);
+    interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         interval.tick().await;
-        let (status, alert) = {
+        let (status, alert, publish) = {
             let mut metrics = lock(&shared.metrics);
             let status = metrics.refresh().clone();
+            let publish = match &metrics.published {
+                None => true,
+                Some((old, at)) => {
+                    at.elapsed() >= METRICS_MAX_GAP
+                        || (at.elapsed() >= METRICS_MIN_GAP && significant_change(old, &status))
+                }
+            };
+            if publish {
+                metrics.published = Some((status.clone(), Instant::now()));
+            }
             let free_ratio = if status.storage_total_bytes > 0 {
                 status.storage_free_bytes as f64 / status.storage_total_bytes as f64
             } else {
@@ -1000,12 +1042,13 @@ async fn metrics_loop(shared: Arc<Shared>) {
                 }
                 None
             };
-            (status, alert)
+            (status, alert, publish)
         };
-        if let Err(e) = shared
-            .ctx
-            .store
-            .set_device_status(shared.server_id(), &status.encode_to_vec())
+        if publish
+            && let Err(e) = shared
+                .ctx
+                .store
+                .set_device_status(shared.server_id(), &status.encode_to_vec())
         {
             tracing::warn!("enregistrement de l'état du serveur : {e:#}");
         }
@@ -1034,7 +1077,7 @@ async fn metrics_loop(shared: Arc<Shared>) {
                     .close(&id, error_code::UNAUTHORIZED, "appareil revoque");
             }
         }
-        if !shared.hub.is_empty() {
+        if publish && !shared.hub.is_empty() {
             shared.broadcast_devices();
         }
     }
@@ -1071,5 +1114,32 @@ async fn maintenance_loop(shared: Arc<Shared>) {
             }
             Err(e) => tracing::warn!("expiration des commandes : {e:#}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status(cpu: f32, mem_used: u64, free: u64) -> DeviceStatus {
+        DeviceStatus {
+            cpu_percent: Some(cpu),
+            memory_total_bytes: 100,
+            memory_used_bytes: mem_used,
+            storage_total_bytes: 1000,
+            storage_free_bytes: free,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn small_metric_changes_are_not_broadcast() {
+        let base = status(5.0, 40, 500);
+        // Variations ordinaires d'un serveur au repos : rien à diffuser.
+        assert!(!significant_change(&base, &status(12.0, 44, 497)));
+        // Charge processeur, mémoire ou disque nettement différents.
+        assert!(significant_change(&base, &status(60.0, 40, 500)));
+        assert!(significant_change(&base, &status(5.0, 55, 500)));
+        assert!(significant_change(&base, &status(5.0, 40, 480)));
     }
 }

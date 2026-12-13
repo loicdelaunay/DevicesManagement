@@ -1,6 +1,7 @@
 package dev.relais.android
 
 import android.util.Log
+import org.json.JSONObject
 
 /**
  * Pont avec la bibliothèque Rust `librelais_android.so`.
@@ -39,6 +40,28 @@ object RelaisNative {
 
     @JvmStatic external fun connectionState(): String
 
+    /** Dossier partagé (vide : aucun) et dossier de réception. */
+    @JvmStatic external fun configureFiles(shared: String, inbox: String)
+
+    /** Appareils en ligne : [{id, name, kind}]. */
+    @JvmStatic external fun devicesJson(): String
+
+    /** Envoie un fichier (bloquant). Renvoie "OK:<nom>" ou "ERR:<message>". */
+    @JvmStatic external fun sendFile(target: String, path: String): String
+
+    /** Copie un texte sur les ordinateurs en ligne ; renvoie leur nombre. */
+    @JvmStatic external fun sendClipboard(text: String): Int
+
+    /** Image de l'écran partagé ; `false` si la session est terminée. */
+    @JvmStatic external fun pushScreenFrame(sessionId: String, jpeg: ByteArray, width: Int, height: Int): Boolean
+
+    @JvmStatic external fun rejectScreen(sessionId: String, reason: String)
+
+    @JvmStatic external fun stopScreen(sessionId: String)
+
+    /** L'interface revient au premier plan (elle relit autorisations et réglages). */
+    @JvmStatic external fun uiResumed()
+
     // ----------------------------------------------------------- Appels depuis Rust
 
     @JvmStatic
@@ -57,8 +80,47 @@ object RelaisNative {
         RelaisService.instance?.onConnectionChanged(newState)
     }
 
+    /**
+     * Événement du cœur ou de l'interface : partage d'écran, gestes, fichier
+     * reçu, réglages de partage des notifications, presse-papiers.
+     */
     @JvmStatic
-    fun permissionsJson(): String = Permissions.statusJson(RelaisApp.instance)
+    fun onEvent(kind: String, json: String) {
+        val app = RelaisApp.instance
+        try {
+            when (kind) {
+                "screen_request" -> ScreenShare.onRequest(app, json)
+                "screen_input" -> ScreenShare.onInput(app, json)
+                "screen_stopped" -> ScreenShare.onStopped(JSONObject(json).getString("sessionId"))
+                "file_received" -> Files.onReceived(app, json)
+                "set_clipboard" -> Clipboard.set(app, JSONObject(json).getString("text"))
+                "set_notification_sharing" ->
+                    NotificationFilter.setEnabled(app, JSONObject(json).getBoolean("enabled"))
+                "set_notification_app" -> JSONObject(json).let {
+                    NotificationFilter.setApp(app, it.getString("package"), it.getBoolean("enabled"))
+                }
+                "set_all_notification_apps" ->
+                    NotificationFilter.setAll(app, JSONObject(json).getBoolean("enabled"))
+                else -> Log.w(TAG, "événement inconnu : $kind")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "événement $kind : ${e.message}")
+        }
+    }
+
+    /** Valeur demandée par le cœur ou l'interface (null si inconnue). */
+    @JvmStatic
+    fun query(kind: String, arg: String): String? {
+        val app = RelaisApp.instance
+        return runCatching {
+            when (kind) {
+                "permissions" -> Permissions.statusJson(app)
+                "clipboard" -> Clipboard.read(app)
+                "notification_sharing" -> NotificationFilter.json(app)
+                else -> null
+            }
+        }.onFailure { Log.w(TAG, "requête $kind ($arg) : ${it.message}") }.getOrNull()
+    }
 
     @JvmStatic
     fun openSettings(kind: String) {

@@ -7,7 +7,7 @@ use anyhow::Result;
 use relais_proto::{DeviceKind, SetClipboard, command};
 use slint::ComponentHandle;
 
-use crate::{AppShareItem, AppState, AppWindow, Shared, lock, model, show_toast};
+use crate::{AppShareItem, AppState, AppWindow, Shared, lock, show_toast, sync_model};
 
 /// Taille maximale d'un texte de presse-papiers partagé.
 const CLIPBOARD_MAX: usize = 64 * 1024;
@@ -40,7 +40,8 @@ pub(crate) fn refresh(ui: &AppWindow, shared: &Arc<Shared>) {
     app.set_notification_sharing(sharing.enabled);
     app.set_notification_apps_total(sharing.apps.len() as i32);
     app.set_notification_apps_enabled(sharing.apps.iter().filter(|a| a.enabled).count() as i32);
-    app.set_notification_apps(model(
+    sync_model(
+        app.get_notification_apps(),
         sharing
             .apps
             .iter()
@@ -55,7 +56,8 @@ pub(crate) fn refresh(ui: &AppWindow, shared: &Arc<Shared>) {
                 enabled: a.enabled,
             })
             .collect(),
-    ));
+        |m| app.set_notification_apps(m),
+    );
 }
 
 /// Applique un texte reçu d'un autre appareil.
@@ -170,6 +172,7 @@ pub(crate) fn register(ui: &AppWindow, shared: &Arc<Shared>) {
             }
             // Ne pas renvoyer le contenu actuel à l'activation.
             lock(&shared.view).clipboard_last = shared.hooks.read_clipboard();
+            watch_clipboard(&shared, enabled);
             if let Some(ui) = weak.upgrade() {
                 ui.global::<AppState>().set_clipboard_sync(enabled);
             }
@@ -198,17 +201,35 @@ pub(crate) fn register(ui: &AppWindow, shared: &Arc<Shared>) {
         });
     }
 
-    // Surveillance du presse-papiers local (ordinateurs) quand le partage est activé.
-    if shared.hooks.device_kind() == DeviceKind::Desktop {
+    let enabled = lock(&shared.prefs).clipboard_sync;
+    if enabled {
+        lock(&shared.view).clipboard_last = shared.hooks.read_clipboard();
+    }
+    watch_clipboard(shared, enabled);
+}
+
+thread_local! {
+    /// Surveillance du presse-papiers (fil de l'interface).
+    static CLIPBOARD_TIMER: slint::Timer = slint::Timer::default();
+}
+
+/// Démarre ou arrête la surveillance du presse-papiers local (ordinateurs).
+/// Elle n'existe que si le partage du presse-papiers est activé : sinon,
+/// aucune minuterie ne tourne.
+fn watch_clipboard(shared: &Arc<Shared>, enabled: bool) {
+    if shared.hooks.device_kind() != DeviceKind::Desktop {
+        return;
+    }
+    CLIPBOARD_TIMER.with(|timer| {
+        if !enabled {
+            timer.stop();
+            return;
+        }
         let shared = shared.clone();
-        let timer = slint::Timer::default();
         timer.start(
             slint::TimerMode::Repeated,
             Duration::from_millis(1500),
             move || {
-                if !lock(&shared.prefs).clipboard_sync {
-                    return;
-                }
                 let Some(text) = shared.hooks.read_clipboard() else {
                     return;
                 };
@@ -225,6 +246,5 @@ pub(crate) fn register(ui: &AppWindow, shared: &Arc<Shared>) {
                 broadcast_clipboard(&shared, &text, false);
             },
         );
-        std::mem::forget(timer);
-    }
+    });
 }

@@ -9,7 +9,7 @@ use slint::{ComponentHandle, SharedString};
 
 use crate::{
     AppState, AppWindow, FileItem, Shared, TargetItem, TransferItem, format_bytes, format_time,
-    kind_name, lock, model, show_toast, toast_from_any_thread,
+    kind_name, lock, model, show_toast, sync_model, toast_from_any_thread,
 };
 
 /// Dossier où vont les téléchargements.
@@ -55,7 +55,7 @@ pub(crate) fn refresh_targets(ui: &AppWindow, shared: &Arc<Shared>, state: &Stat
     app.set_files_path(view.files_path.as_str().into());
     let first_load = view.files_target.is_empty() && !targets.is_empty() && ui.get_page() == 4;
     drop(view);
-    app.set_file_targets(model(targets));
+    sync_model(app.get_file_targets(), targets, |m| app.set_file_targets(m));
     // Page ouverte avant que la liste des appareils soit connue : charger après
     // ce rafraîchissement (l'état du client est encore verrouillé par l'appelant).
     if first_load {

@@ -23,10 +23,41 @@ use rustls::{DigitallySignedStruct, RootCertStore, SignatureScheme};
 
 pub use quinn::{Connection, Endpoint, RecvStream, SendStream, VarInt};
 
-/// Intervalle des paquets de maintien de connexion (traversée des NAT, détection de coupure).
-pub const KEEP_ALIVE: Duration = Duration::from_secs(20);
-/// Délai d'inactivité au-delà duquel la connexion est considérée perdue.
-pub const IDLE_TIMEOUT: Duration = Duration::from_secs(75);
+/// Délai d'inactivité accepté par le serveur. Le délai effectif d'une connexion
+/// est le plus court des deux côtés : c'est donc le client qui le choisit
+/// (voir [`LinkProfile`]).
+pub const SERVER_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// Cadence du maintien de connexion d'un client.
+///
+/// Seuls les clients envoient des paquets de maintien (traversée des NAT,
+/// détection de coupure) ; le serveur n'en envoie jamais, pour ne pas réveiller
+/// la radio des téléphones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LinkProfile {
+    /// Ordinateur : un paquet toutes les 20 s, coupure détectée en 75 s.
+    #[default]
+    Standard,
+    /// Téléphone : un paquet toutes les 45 s quand il est éveillé (la radio reste
+    /// en veille entre deux) ; rien en veille profonde. Coupure détectée en 150 s.
+    LowPower,
+}
+
+impl LinkProfile {
+    pub fn keep_alive(self) -> Duration {
+        match self {
+            LinkProfile::Standard => Duration::from_secs(20),
+            LinkProfile::LowPower => Duration::from_secs(45),
+        }
+    }
+
+    pub fn idle_timeout(self) -> Duration {
+        match self {
+            LinkProfile::Standard => Duration::from_secs(75),
+            LinkProfile::LowPower => Duration::from_secs(150),
+        }
+    }
+}
 
 // `ring` se compile partout sans outil externe (Windows, macOS, Android/NDK, musl).
 // Passage à aws-lc-rs (échange de clés post-quantique) prévu quand la chaîne de build
@@ -36,13 +67,11 @@ fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
 
-fn transport_config() -> Arc<quinn::TransportConfig> {
+fn transport_config(keep_alive: Option<Duration>, idle: Duration) -> Arc<quinn::TransportConfig> {
     let mut transport = quinn::TransportConfig::default();
-    transport.keep_alive_interval(Some(KEEP_ALIVE));
+    transport.keep_alive_interval(keep_alive);
     transport.max_idle_timeout(Some(
-        IDLE_TIMEOUT
-            .try_into()
-            .expect("délai d'inactivité représentable"),
+        idle.try_into().expect("délai d'inactivité représentable"),
     ));
     Arc::new(transport)
 }
@@ -84,7 +113,8 @@ pub fn server_endpoint(bind: SocketAddr, tls: &ServerTls) -> Result<Endpoint> {
     crypto.alpn_protocols = vec![ALPN.to_vec()];
     let mut config =
         quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(crypto)?));
-    config.transport_config(transport_config());
+    // Aucun paquet de maintien côté serveur : ce sont les clients qui en envoient.
+    config.transport_config(transport_config(None, SERVER_IDLE_TIMEOUT));
     Ok(Endpoint::server(config, bind)?)
 }
 
@@ -189,7 +219,7 @@ impl ServerCertVerifier for PinnedCaVerifier {
     }
 }
 
-fn client_config(tls: &ClientTls) -> Result<quinn::ClientConfig> {
+fn client_config(tls: &ClientTls, profile: LinkProfile) -> Result<quinn::ClientConfig> {
     let provider = provider();
     let verifier = Arc::new(PinnedCaVerifier {
         trust: tls.trust.clone(),
@@ -215,7 +245,10 @@ fn client_config(tls: &ClientTls) -> Result<quinn::ClientConfig> {
     };
     crypto.alpn_protocols = vec![ALPN.to_vec()];
     let mut config = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(crypto)?));
-    config.transport_config(transport_config());
+    config.transport_config(transport_config(
+        Some(profile.keep_alive()),
+        profile.idle_timeout(),
+    ));
     Ok(config)
 }
 
@@ -225,9 +258,18 @@ pub struct ClientConnection {
     pub connection: Connection,
 }
 
-/// Résout `hôte:port` puis tente chaque adresse obtenue.
+/// Résout `hôte:port` puis tente chaque adresse obtenue (profil standard).
 pub async fn connect(address: &str, tls: &ClientTls) -> Result<ClientConnection> {
-    let config = client_config(tls)?;
+    connect_with(address, tls, LinkProfile::Standard).await
+}
+
+/// Comme [`connect`], avec la cadence de maintien de connexion choisie.
+pub async fn connect_with(
+    address: &str,
+    tls: &ClientTls,
+    profile: LinkProfile,
+) -> Result<ClientConnection> {
+    let config = client_config(tls, profile)?;
     let targets: Vec<SocketAddr> = tokio::net::lookup_host(address)
         .await
         .with_context(|| format!("résolution de {address}"))?

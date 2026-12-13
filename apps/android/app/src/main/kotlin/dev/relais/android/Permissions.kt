@@ -37,6 +37,15 @@ object Permissions {
             ),
         )
         add(Group("contacts", R.string.perm_contacts_title, R.string.perm_contacts_text, listOf(Manifest.permission.READ_CONTACTS)))
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            @Suppress("DEPRECATION")
+            add(
+                Group(
+                    "files", R.string.perm_files_title, R.string.perm_files_text,
+                    listOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE),
+                ),
+            )
+        }
     }
 
     private fun granted(context: Context, group: Group) =
@@ -45,6 +54,16 @@ object Permissions {
     private fun notificationAccess(context: Context): Boolean =
         context.getSystemService(NotificationManager::class.java)
             .isNotificationListenerAccessGranted(ComponentName(context, NotificationService::class.java))
+
+    /** Service d'accessibilité de Relais activé (contrôle à distance) ? */
+    private fun remoteControl(context: Context): Boolean {
+        val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            ?: return false
+        val component = ComponentName(context, RemoteControlService::class.java)
+        return enabled.split(':').any {
+            ComponentName.unflattenFromString(it) == component
+        }
+    }
 
     private fun batteryUnrestricted(context: Context): Boolean =
         context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
@@ -59,6 +78,10 @@ object Permissions {
         }
         item("notification_access", R.string.perm_listener_title, R.string.perm_listener_text, notificationAccess(context))
         runtimeGroups.forEach { item(it.id, it.title, it.description, granted(context, it)) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            item("files", R.string.perm_files_title, R.string.perm_files_text, Files.hasStorageAccess(context))
+        }
+        item("remote_control", R.string.perm_remote_title, R.string.perm_remote_text, remoteControl(context))
         item("battery", R.string.perm_battery_title, R.string.perm_battery_text, batteryUnrestricted(context))
         return list.toString()
     }
@@ -66,25 +89,36 @@ object Permissions {
     fun request(context: Context, id: String) {
         when (id) {
             "notification_access" -> open(context, Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+            "remote_control" -> open(context, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            "files" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                open(
+                    context,
+                    Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:${context.packageName}")),
+                )
+            } else {
+                requestRuntime(context, id)
+            }
             "battery" -> open(
                 context,
                 Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}")),
             )
-            else -> {
-                val group = runtimeGroups.firstOrNull { it.id == id } ?: return
-                val activity = MainActivity.current
-                val prefs = context.getSharedPreferences("relais", Context.MODE_PRIVATE)
-                val askedBefore = prefs.getBoolean("asked_$id", false)
-                val canAsk = activity != null &&
-                    (!askedBefore || group.permissions.any { activity.shouldShowRequestPermissionRationale(it) })
-                if (canAsk) {
-                    prefs.edit().putBoolean("asked_$id", true).apply()
-                    activity!!.runOnUiThread { activity.requestPermissions(group.permissions.toTypedArray(), 1) }
-                } else {
-                    // Refus définitif : seuls les réglages de l'application permettent de revenir dessus.
-                    open(context, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
-                }
-            }
+            else -> requestRuntime(context, id)
+        }
+    }
+
+    private fun requestRuntime(context: Context, id: String) {
+        val group = runtimeGroups.firstOrNull { it.id == id } ?: return
+        val activity = MainActivity.current
+        val prefs = context.getSharedPreferences("relais", Context.MODE_PRIVATE)
+        val askedBefore = prefs.getBoolean("asked_$id", false)
+        val canAsk = activity != null &&
+            (!askedBefore || group.permissions.any { activity.shouldShowRequestPermissionRationale(it) })
+        if (canAsk) {
+            prefs.edit().putBoolean("asked_$id", true).apply()
+            activity!!.runOnUiThread { activity.requestPermissions(group.permissions.toTypedArray(), 1) }
+        } else {
+            // Refus définitif : seuls les réglages de l'application permettent de revenir dessus.
+            open(context, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
         }
     }
 

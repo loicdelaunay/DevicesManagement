@@ -2,16 +2,17 @@
 //!
 //! Appels descendants (Kotlin → Rust) : fonctions `Java_dev_relais_android_RelaisNative_*`.
 //! Appels montants (Rust → Kotlin) : méthodes statiques de `RelaisNative`
-//! (`onCommand`, `onConnectionChanged`, `permissionsJson`, `openSettings`, `ring`),
+//! (`onCommand`, `onConnectionChanged`, `onEvent`, `query`, `permissionsJson`,
+//! `openSettings`, `ring`),
 //! via une référence globale à la classe capturée lors de `nativeInit` : depuis un
 //! fil natif, `FindClass` ne verrait pas les classes de l'application.
 
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
-use jni::objects::{JClass, JString};
+use jni::objects::{JByteArray, JClass, JString};
 use jni::refs::Global;
-use jni::sys::jboolean;
+use jni::sys::{jboolean, jint};
 use jni::{Env, EnvUnowned, JValue, JavaVM, jni_sig, jni_str};
 
 use crate::core::{self, PlatformSink};
@@ -39,6 +40,12 @@ fn call_void(env: &mut Env<'_>, name: &'static str, args: &[&str]) -> JniResult<
             class,
             jni_str!("onCommand"),
             jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
+            &values,
+        )?,
+        "onEvent" => env.call_static_method(
+            class,
+            jni_str!("onEvent"),
+            jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"),
             &values,
         )?,
         "onConnectionChanged" => env.call_static_method(
@@ -83,30 +90,38 @@ pub fn upcall(name: &'static str, args: &[&str]) {
 
 /// `RelaisNative.permissionsJson()` : état des autorisations Android.
 pub fn permissions_json() -> String {
-    let Ok(vm) = JavaVM::singleton() else {
-        return "[]".into();
-    };
-    let result: JniResult<String> = vm.attach_current_thread(|env| {
+    query("permissions", "").unwrap_or_else(|| "[]".into())
+}
+
+/// `RelaisNative.query(kind, arg)` : valeur fournie par Kotlin (`None` en cas d'erreur).
+pub fn query(kind: &str, arg: &str) -> Option<String> {
+    let vm = JavaVM::singleton().ok()?;
+    let result: JniResult<Option<String>> = vm.attach_current_thread(|env| {
         let Some(class) = NATIVE_CLASS.get() else {
-            return Ok("[]".into());
+            return Ok(None);
         };
+        let kind_j = env.new_string(kind)?;
+        let arg_j = env.new_string(arg)?;
         let value = env.call_static_method(
             class,
-            jni_str!("permissionsJson"),
-            jni_sig!("()Ljava/lang/String;"),
-            &[],
+            jni_str!("query"),
+            jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;"),
+            &[JValue::from(&kind_j), JValue::from(&arg_j)],
         );
         if env.exception_check() {
             env.exception_describe();
             env.exception_clear();
         }
         let obj = value?.l()?;
+        if obj.is_null() {
+            return Ok(None);
+        }
         let text = env.cast_local::<JString>(obj)?;
-        text.try_to_string(env)
+        text.try_to_string(env).map(Some)
     });
     result.unwrap_or_else(|e| {
-        tracing::warn!("autorisations : {e}");
-        "[]".into()
+        tracing::warn!("requête Kotlin {kind} : {e}");
+        None
     })
 }
 
@@ -119,6 +134,10 @@ impl PlatformSink for JniSink {
 
     fn on_connection(&self, state: &str) {
         upcall("onConnectionChanged", &[state]);
+    }
+
+    fn on_event(&self, kind: &str, json: &str) {
+        upcall("onEvent", &[kind, json]);
     }
 }
 
@@ -297,6 +316,158 @@ pub extern "system" fn Java_dev_relais_android_RelaisNative_connectionState<'c>(
                 .map(|c| c.connection_state())
                 .unwrap_or("offline");
             JString::from_str(env, state)
+        })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}
+
+/// `configureFiles(shared, inbox)` : dossier partagé (vide : aucun) et de réception.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_relais_android_RelaisNative_configureFiles<'c>(
+    mut unowned: EnvUnowned<'c>,
+    _class: JClass<'c>,
+    shared: JString<'c>,
+    inbox: JString<'c>,
+) {
+    unowned
+        .with_env(|env| -> JniResult<()> {
+            let shared = shared.try_to_string(env)?;
+            let inbox = inbox.try_to_string(env)?;
+            if let Some(core) = core::get() {
+                let shared = (!shared.is_empty()).then(|| PathBuf::from(shared));
+                core.configure_files(shared, PathBuf::from(inbox));
+            }
+            Ok(())
+        })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}
+
+/// `devicesJson()` : appareils en ligne vers lesquels envoyer un fichier.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_relais_android_RelaisNative_devicesJson<'c>(
+    mut unowned: EnvUnowned<'c>,
+    _class: JClass<'c>,
+) -> JString<'c> {
+    unowned
+        .with_env(|env| -> JniResult<JString<'c>> {
+            let json = core::get()
+                .map(|c| c.devices_json())
+                .unwrap_or_else(|| "[]".into());
+            JString::from_str(env, json)
+        })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}
+
+/// `sendFile(target, path)` : envoie un fichier (bloquant). Renvoie `"OK:<nom>"` ou `"ERR:<message>"`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_relais_android_RelaisNative_sendFile<'c>(
+    mut unowned: EnvUnowned<'c>,
+    _class: JClass<'c>,
+    target: JString<'c>,
+    path: JString<'c>,
+) -> JString<'c> {
+    unowned
+        .with_env(|env| -> JniResult<JString<'c>> {
+            let target = target.try_to_string(env)?;
+            let path = PathBuf::from(path.try_to_string(env)?);
+            let reply = match core::get() {
+                None => "ERR:cœur non initialisé".to_owned(),
+                Some(core) => match core.send_file_blocking(&target, &path) {
+                    Ok(name) => format!("OK:{name}"),
+                    Err(e) => format!("ERR:{e:#}"),
+                },
+            };
+            JString::from_str(env, reply)
+        })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}
+
+/// `pushScreenFrame(sessionId, jpeg, width, height)` : `false` si la session est terminée.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_relais_android_RelaisNative_pushScreenFrame<'c>(
+    mut unowned: EnvUnowned<'c>,
+    _class: JClass<'c>,
+    session_id: JString<'c>,
+    jpeg: JByteArray<'c>,
+    width: jint,
+    height: jint,
+) -> jboolean {
+    unowned
+        .with_env(|env| -> JniResult<jboolean> {
+            let id = session_id.try_to_string(env)?;
+            let bytes = env.convert_byte_array(&jpeg)?;
+            let alive = core::get().is_some_and(|c| {
+                c.push_screen_frame(&id, bytes, width.max(0) as u32, height.max(0) as u32)
+            });
+            Ok(to_jboolean(alive))
+        })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}
+
+/// `rejectScreen(sessionId, reason)` : refuse ou interrompt une session d'écran.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_relais_android_RelaisNative_rejectScreen<'c>(
+    mut unowned: EnvUnowned<'c>,
+    _class: JClass<'c>,
+    session_id: JString<'c>,
+    reason: JString<'c>,
+) {
+    unowned
+        .with_env(|env| -> JniResult<()> {
+            let id = session_id.try_to_string(env)?;
+            let reason = reason.try_to_string(env)?;
+            if let Some(core) = core::get() {
+                core.reject_screen(&id, &reason);
+            }
+            Ok(())
+        })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}
+
+/// `stopScreen(sessionId)` : termine une session d'écran.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_relais_android_RelaisNative_stopScreen<'c>(
+    mut unowned: EnvUnowned<'c>,
+    _class: JClass<'c>,
+    session_id: JString<'c>,
+) {
+    unowned
+        .with_env(|env| -> JniResult<()> {
+            let id = session_id.try_to_string(env)?;
+            if let Some(core) = core::get() {
+                core.stop_screen(&id);
+            }
+            Ok(())
+        })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}
+
+/// `sendClipboard(text)` : copie un texte sur les ordinateurs en ligne ; renvoie leur nombre.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_relais_android_RelaisNative_sendClipboard<'c>(
+    mut unowned: EnvUnowned<'c>,
+    _class: JClass<'c>,
+    text: JString<'c>,
+) -> jint {
+    unowned
+        .with_env(|env| -> JniResult<jint> {
+            let text = text.try_to_string(env)?;
+            let count = core::get().map(|c| c.send_clipboard(&text)).unwrap_or(0);
+            Ok(count as jint)
+        })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}
+
+/// `uiResumed()` : l'activité revient au premier plan.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_relais_android_RelaisNative_uiResumed<'c>(
+    mut unowned: EnvUnowned<'c>,
+    _class: JClass<'c>,
+) {
+    unowned
+        .with_env(|_env| -> JniResult<()> {
+            #[cfg(feature = "ui")]
+            crate::ui::resumed();
+            Ok(())
         })
         .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
 }

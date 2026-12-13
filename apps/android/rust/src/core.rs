@@ -5,13 +5,14 @@
 //! seul [`Client`]. Les commandes reçues du serveur sont transmises à la
 //! plateforme (Kotlin) qui les exécute et renvoie le résultat.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use anyhow::{Context, Result};
 use relais_core::{Client, ClientEvent, ClientOptions, ConnectionState, Profile};
 use relais_crypto::PairingUri;
-use relais_proto::DeviceKind;
+use relais_proto::{DeviceKind, ScreenFrame, SetClipboard, command, now_ms};
+use serde_json::json;
 use tokio::runtime::{Handle, Runtime};
 use tokio::sync::broadcast::error::RecvError;
 
@@ -23,6 +24,9 @@ pub trait PlatformSink: Send + Sync + 'static {
     fn on_command(&self, id: &str, kind: &str, json: &str);
     /// État de connexion : "connected", "connecting", "offline", "revoked".
     fn on_connection(&self, state: &str);
+    /// Autre événement : `screen_request`, `screen_input`, `screen_stopped`,
+    /// `file_received` (données en JSON).
+    fn on_event(&self, kind: &str, json: &str);
 }
 
 /// Nom d'un état de connexion pour la plateforme.
@@ -35,10 +39,18 @@ pub fn connection_name(state: ConnectionState) -> &'static str {
     }
 }
 
+/// Dossiers de fichiers choisis par la plateforme.
+#[derive(Clone, Default)]
+struct FileAreas {
+    shared: Option<PathBuf>,
+    inbox: Option<PathBuf>,
+}
+
 pub struct Core {
     runtime: Runtime,
     profile: Profile,
     client: Mutex<Option<Arc<Client>>>,
+    files: Mutex<FileAreas>,
     sink: Arc<dyn PlatformSink>,
 }
 
@@ -70,6 +82,7 @@ impl Core {
             runtime,
             profile: Profile::new(data_dir),
             client: Mutex::new(None),
+            files: Mutex::new(FileAreas::default()),
             sink,
         }
     }
@@ -96,9 +109,13 @@ impl Core {
         if let Some(client) = slot.as_ref() {
             return Ok(client.clone());
         }
+        let files = lock(&self.files).clone();
         let options = ClientOptions {
             app_version: relais_core::app_version().to_owned(),
             platform: "android".to_owned(),
+            shared_dir: files.shared,
+            inbox_dir: files.inbox,
+            low_power: true,
         };
         let client = {
             let _guard = self.runtime.enter();
@@ -142,6 +159,47 @@ impl Core {
                     },
                     Ok(ClientEvent::Connection(state)) => {
                         sink.on_connection(connection_name(state))
+                    }
+                    Ok(ClientEvent::ScreenRequested {
+                        session_id,
+                        from,
+                        max_width,
+                        fps,
+                    }) => {
+                        let name = weak
+                            .upgrade()
+                            .map(|c| c.state().device_name(&from).to_owned())
+                            .unwrap_or(from);
+                        let data = json!({
+                            "sessionId": session_id, "from": name,
+                            "maxWidth": max_width, "fps": fps,
+                        });
+                        sink.on_event("screen_request", &data.to_string());
+                    }
+                    Ok(ClientEvent::ScreenInput { session_id, input }) => {
+                        if let Some(data) = model::input_to_json(&input) {
+                            let data = format!(
+                                r#"{{"sessionId":{},"input":{data}}}"#,
+                                serde_json::Value::from(session_id)
+                            );
+                            sink.on_event("screen_input", &data);
+                        }
+                    }
+                    Ok(ClientEvent::ScreenStopped { session_id }) => {
+                        let data = json!({ "sessionId": session_id });
+                        sink.on_event("screen_stopped", &data.to_string());
+                    }
+                    Ok(ClientEvent::Transfer(t)) if t.incoming && t.finished => {
+                        if let (None, Some(path)) = (&t.error, &t.path) {
+                            let from = weak
+                                .upgrade()
+                                .map(|c| c.state().device_name(&t.peer).to_owned())
+                                .unwrap_or_default();
+                            let data = json!({
+                                "path": path.to_string_lossy(), "name": t.name, "from": from,
+                            });
+                            sink.on_event("file_received", &data.to_string());
+                        }
                     }
                     Ok(_) | Err(RecvError::Lagged(_)) => {}
                     Err(RecvError::Closed) => break,
@@ -197,6 +255,116 @@ impl Core {
     pub fn wake(&self) {
         if let Some(client) = self.client() {
             client.wake();
+        }
+    }
+
+    /// Dossiers partagé (parcouru par les autres appareils) et de réception.
+    pub fn configure_files(&self, shared: Option<PathBuf>, inbox: PathBuf) {
+        *lock(&self.files) = FileAreas {
+            shared: shared.clone(),
+            inbox: Some(inbox.clone()),
+        };
+        if let Some(client) = self.client() {
+            client.set_file_areas(shared, inbox);
+        }
+    }
+
+    /// Dossiers configurés (partagé, réception).
+    pub fn file_areas(&self) -> (Option<PathBuf>, Option<PathBuf>) {
+        let files = lock(&self.files).clone();
+        (files.shared, files.inbox)
+    }
+
+    /// Appareils en ligne vers lesquels envoyer un fichier (JSON pour Kotlin).
+    pub fn devices_json(&self) -> String {
+        let Some(client) = self.client() else {
+            return "[]".into();
+        };
+        let state = client.state();
+        let list: Vec<_> = state
+            .devices
+            .iter()
+            .filter(|d| d.online && d.id != state.device_id)
+            .map(|d| {
+                let kind = match DeviceKind::try_from(d.kind) {
+                    Ok(DeviceKind::Server) => "server",
+                    Ok(DeviceKind::Phone) => "phone",
+                    Ok(DeviceKind::Tablet) => "tablet",
+                    _ => "desktop",
+                };
+                json!({ "id": d.id, "name": d.name, "kind": kind })
+            })
+            .collect();
+        serde_json::Value::from(list).to_string()
+    }
+
+    /// Envoie un fichier à un appareil (bloquant). Renvoie le nom enregistré.
+    pub fn send_file_blocking(&self, target: &str, path: &Path) -> Result<String> {
+        let client = self.client().context("téléphone non connecté")?;
+        self.runtime.block_on(client.upload_file(target, path))
+    }
+
+    /// Copie un texte dans le presse-papiers des ordinateurs en ligne.
+    /// Renvoie le nombre d'appareils visés.
+    pub fn send_clipboard(&self, text: &str) -> usize {
+        let Some(client) = self.client() else {
+            return 0;
+        };
+        let targets: Vec<String> = {
+            let state = client.state();
+            state
+                .devices
+                .iter()
+                .filter(|d| d.online && d.id != state.device_id)
+                .filter(|d| DeviceKind::try_from(d.kind) == Ok(DeviceKind::Desktop))
+                .map(|d| d.id.clone())
+                .collect()
+        };
+        let body = || {
+            command::Body::SetClipboard(SetClipboard {
+                text: text.to_owned(),
+            })
+        };
+        targets
+            .iter()
+            .filter(|target| client.send_command(target, body()).is_ok())
+            .count()
+    }
+
+    /// Image de l'écran pour une session en cours. `false` : session terminée.
+    pub fn push_screen_frame(
+        &self,
+        session_id: &str,
+        jpeg: Vec<u8>,
+        width: u32,
+        height: u32,
+    ) -> bool {
+        let Some(client) = self.client() else {
+            return false;
+        };
+        client.push_screen_frame(
+            session_id,
+            ScreenFrame {
+                jpeg,
+                width,
+                height,
+                timestamp_ms: now_ms(),
+            },
+        )
+    }
+
+    /// Refuse ou interrompt une session d'écran avec un message pour le spectateur.
+    pub fn reject_screen(&self, session_id: &str, reason: &str) {
+        if let Some(client) = self.client() {
+            let _guard = self.runtime.enter();
+            client.reject_screen(session_id, reason);
+        }
+    }
+
+    /// Termine une session d'écran.
+    pub fn stop_screen(&self, session_id: &str) {
+        if let Some(client) = self.client() {
+            client.stop_screen(session_id);
         }
     }
 

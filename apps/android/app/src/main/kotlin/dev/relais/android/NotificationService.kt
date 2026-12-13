@@ -6,12 +6,15 @@ import android.service.notification.StatusBarNotification
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Recopie les notifications des autres applications vers les ordinateurs. */
+/**
+ * Recopie les notifications des autres applications vers les ordinateurs,
+ * selon les choix de [NotificationFilter].
+ */
 class NotificationService : NotificationListenerService() {
     override fun onListenerConnected() {
         instance = this
         RelaisService.start(this)
-        runCatching { activeNotifications?.forEach { publish(it) } }
+        resync()
     }
 
     override fun onListenerDisconnected() {
@@ -19,12 +22,27 @@ class NotificationService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
-        publish(sbn)
+        if (!shouldForward(sbn)) return
+        NotificationFilter.markSeen(this, sbn.packageName, appName(sbn.packageName))
+        if (NotificationFilter.allows(this, sbn.packageName)) publish(sbn)
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
-        if (!shouldForward(sbn)) return
-        RelaisNative.publish("notification_removed", JSONObject().put("key", sbn.key).toString())
+        if (!shouldForward(sbn) || !NotificationFilter.allows(this, sbn.packageName)) return
+        publishRemoved(sbn)
+    }
+
+    /**
+     * Après un changement de réglage : republie les notifications désormais
+     * partagées et retire des autres appareils celles qui ne le sont plus.
+     * `pkg` limite la mise à jour à une application. Les notifications
+     * republiées sont silencieuses : pas de nouvelle alerte sur les ordinateurs.
+     */
+    fun resync(pkg: String? = null) {
+        val active = runCatching { activeNotifications?.toList() }.getOrNull() ?: return
+        active.filter { shouldForward(it) && (pkg == null || it.packageName == pkg) }.forEach {
+            if (NotificationFilter.allows(this, it.packageName)) publish(it, silent = true) else publishRemoved(it)
+        }
     }
 
     private fun shouldForward(sbn: StatusBarNotification): Boolean {
@@ -39,8 +57,11 @@ class NotificationService : NotificationListenerService() {
         packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
     }.getOrDefault(pkg)
 
-    private fun publish(sbn: StatusBarNotification) {
-        if (!shouldForward(sbn)) return
+    private fun publishRemoved(sbn: StatusBarNotification) {
+        RelaisNative.publish("notification_removed", JSONObject().put("key", sbn.key).toString())
+    }
+
+    private fun publish(sbn: StatusBarNotification, silent: Boolean = false) {
         val n = sbn.notification
         val extras = n.extras
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
@@ -65,7 +86,7 @@ class NotificationService : NotificationListenerService() {
             .put("postedMs", sbn.postTime)
             .put("actions", actions)
             .put("ongoing", false)
-            .put("silent", n.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0 && sbn.isClearable.not())
+            .put("silent", silent || (n.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0 && sbn.isClearable.not()))
         RelaisNative.publish("notification_posted", json.toString())
     }
 

@@ -217,5 +217,8 @@ export global AppState {
     callback set_all_notification_apps(enabled: bool);
     callback filter_notification_apps(text: string);
     callback open_notification_apps();
+    // L'application revient au premier plan (ou les paramètres s'ouvrent) :
+    // relire les autorisations et réglages de la plateforme.
+    callback platform_resumed();
     callback add_device();
 }

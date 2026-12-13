@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Contrôle à distance : gestes (canPerformGestures) et saisie dans le champ actif
+  (canRetrieveWindowContent, pour trouver ce champ).
+  Aucun type d'événement n'est demandé : le système n'envoie rien au service,
+  qui ne lit pas le contenu des écrans et ne consomme rien hors d'un partage
+  d'écran accepté sur le téléphone.
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/remote_service_description" />

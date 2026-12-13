@@ -34,6 +34,12 @@ single-instance.workspace = true
 arboard.workspace = true
 rfd.workspace = true
 
+# Linux (D-Bus : icône de notification, accessibilité) : blocking 1.7 garde un fil
+# qui se réveille toutes les 500 ms indéfiniment ; la 1.6 l'arrête au repos.
+# Non utilisée directement : fixe la version choisie pour zbus.
+[target.'cfg(target_os = "linux")'.dependencies]
+blocking = "=1.6.2"
+
 [build-dependencies]
 slint-build.workspace = true
 

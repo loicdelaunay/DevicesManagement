@@ -49,6 +49,9 @@ pub trait Hooks: Send + Sync + 'static {
     }
     /// Un appareil demande à celui-ci de sonner.
     fn ring(&self) {}
+    /// L'état de connexion a changé : "connected", "connecting", "offline", "revoked"
+    /// (appelé sur le fil de l'interface, seulement lors d'un changement).
+    fn connection_changed(&self, _state: &str) {}
 
     /// Démarre le client. Par défaut, un client propre à l'interface ; sur
     /// Android, le client est partagé avec le service d'arrière-plan.
@@ -240,21 +243,18 @@ pub fn bind(ui: &AppWindow, profile: Profile, runtime: Handle, hooks: Arc<dyn Ho
     screen::register(ui, &shared);
     sharing::register(ui, &shared);
     refresh_permissions(ui, &shared);
-    if state.get_mobile() {
-        // Les autorisations changent hors de l'application (écrans système).
+    {
+        // Retour au premier plan (Android) ou ouverture des paramètres : les
+        // autorisations et réglages ont pu changer dans les écrans système.
+        // Rien n'est vérifié périodiquement.
         let weak = ui.as_weak();
         let shared2 = shared.clone();
-        let timer = slint::Timer::default();
-        timer.start(
-            slint::TimerMode::Repeated,
-            Duration::from_secs(2),
-            move || {
-                if let Some(ui) = weak.upgrade() {
-                    refresh_permissions(&ui, &shared2);
-                }
-            },
-        );
-        std::mem::forget(timer);
+        state.on_platform_resumed(move || {
+            if let Some(ui) = weak.upgrade() {
+                refresh_permissions(&ui, &shared2);
+                sharing::refresh(&ui, &shared2);
+            }
+        });
     }
 
     if shared.profile.is_paired() {
@@ -271,6 +271,7 @@ fn start_client(ui: &AppWindow, shared: &Arc<Shared>) {
         platform: shared.hooks.platform().to_owned(),
         shared_dir,
         inbox_dir,
+        low_power: shared.hooks.device_kind() == DeviceKind::Phone,
     };
     let started = shared
         .hooks
@@ -439,6 +440,23 @@ fn show_toast(ui: &AppWindow, text: &str) {
 
 fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
     ModelRc::from(Rc::new(VecModel::from(items)))
+}
+
+/// Remplace une liste de l'interface seulement si son contenu a changé :
+/// sans changement, rien n'est recalculé ni redessiné.
+fn sync_model<T: Clone + PartialEq + 'static>(
+    current: ModelRc<T>,
+    items: Vec<T>,
+    set: impl FnOnce(ModelRc<T>),
+) {
+    let same = current.row_count() == items.len()
+        && items
+            .iter()
+            .enumerate()
+            .all(|(i, item)| current.row_data(i).as_ref() == Some(item));
+    if !same {
+        set(model(items));
+    }
 }
 
 fn kind_name(kind: i32) -> &'static str {
@@ -650,15 +668,16 @@ fn refresh(ui: &AppWindow, shared: &Arc<Shared>) {
     let Some(client) = shared.client() else {
         return;
     };
-    app.set_connection(
-        match client.connection_state() {
-            ConnectionState::Connected => "connected",
-            ConnectionState::Connecting => "connecting",
-            ConnectionState::Disconnected => "offline",
-            ConnectionState::Revoked => "revoked",
-        }
-        .into(),
-    );
+    let connection = match client.connection_state() {
+        ConnectionState::Connected => "connected",
+        ConnectionState::Connecting => "connecting",
+        ConnectionState::Disconnected => "offline",
+        ConnectionState::Revoked => "revoked",
+    };
+    if app.get_connection() != connection {
+        app.set_connection(connection.into());
+        shared.hooks.connection_changed(connection);
+    }
 
     let state = client.state();
     let view = lock(&shared.view);
@@ -683,7 +702,7 @@ fn refresh(ui: &AppWindow, shared: &Arc<Shared>) {
             .and_then(|s| s.battery_percent)
             .unwrap_or(-1),
     );
-    app.set_devices(model(devices));
+    sync_model(app.get_devices(), devices, |m| app.set_devices(m));
 
     // Notifications.
     let notifications: Vec<NotificationItem> = state
@@ -696,7 +715,9 @@ fn refresh(ui: &AppWindow, shared: &Arc<Shared>) {
         })
         .map(|n| notification_item(n, &state))
         .collect();
-    app.set_notifications(model(notifications));
+    sync_model(app.get_notifications(), notifications, |m| {
+        app.set_notifications(m)
+    });
 
     // Conversations et fil ouvert.
     let conversations = state.conversations_sorted();
@@ -709,7 +730,8 @@ fn refresh(ui: &AppWindow, shared: &Arc<Shared>) {
     app.set_selected_conversation(selected.map(|i| i as i32).unwrap_or(-1));
     if let Some(conv) = selected.map(|i| conversations[i]) {
         app.set_conversation_title(conv.display_name().into());
-        app.set_messages(model(
+        sync_model(
+            app.get_messages(),
             conv.messages
                 .iter()
                 .map(|m| MessageItem {
@@ -718,13 +740,16 @@ fn refresh(ui: &AppWindow, shared: &Arc<Shared>) {
                     outgoing: m.outgoing,
                 })
                 .collect(),
-        ));
+            |m| app.set_messages(m),
+        );
     } else {
-        app.set_messages(model(Vec::new()));
+        sync_model(app.get_messages(), Vec::new(), |m| app.set_messages(m));
     }
-    app.set_conversations(model(
+    sync_model(
+        app.get_conversations(),
         conversations.into_iter().map(conversation_item).collect(),
-    ));
+        |m| app.set_conversations(m),
+    );
 
     // Appels.
     let calls = state.calls_sorted();
@@ -741,7 +766,11 @@ fn refresh(ui: &AppWindow, shared: &Arc<Shared>) {
     if let Some(c) = current {
         app.set_ringing_call(call_item(c));
     }
-    app.set_calls(model(calls.into_iter().map(call_item).collect()));
+    sync_model(
+        app.get_calls(),
+        calls.into_iter().map(call_item).collect(),
+        |m| app.set_calls(m),
+    );
     drop(view);
     files::refresh_targets(ui, shared, &state);
 }
@@ -1139,7 +1168,8 @@ fn refresh_permissions(ui: &AppWindow, shared: &Arc<Shared>) {
     let permissions = shared.hooks.permissions();
     let app = ui.global::<AppState>();
     app.set_missing_permissions(permissions.iter().filter(|p| !p.granted).count() as i32);
-    app.set_permissions(model(
+    sync_model(
+        app.get_permissions(),
         permissions
             .into_iter()
             .map(|p| PermissionItem {
@@ -1149,7 +1179,8 @@ fn refresh_permissions(ui: &AppWindow, shared: &Arc<Shared>) {
                 granted: p.granted,
             })
             .collect(),
-    ));
+        |m| app.set_permissions(m),
+    );
 }
 
 fn dismiss(ui: &AppWindow, shared: &Arc<Shared>, origin: &str, key: &str) {

@@ -75,6 +75,7 @@ fn start_client_with(
             platform: "test".into(),
             shared_dir,
             inbox_dir: Some(profile.dir().join("recus")),
+            low_power: false,
         },
     )
     .unwrap();

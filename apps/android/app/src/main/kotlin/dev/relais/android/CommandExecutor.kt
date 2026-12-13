@@ -33,6 +33,7 @@ object CommandExecutor {
                     "call_control" -> callControl(context, args)
                     "dial" -> dial(context, args)
                     "ring" -> Ringer.ring(context)
+                    "set_clipboard" -> Clipboard.set(context, args.getString("text"))
                     else -> throw IllegalArgumentException("commande inconnue : $kind")
                 }
                 null

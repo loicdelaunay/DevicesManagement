@@ -20,21 +20,22 @@ class RelaisService : Service() {
     private var smsSync: SmsSync? = null
     private var callMonitor: CallMonitor? = null
     private var statusReporter: DeviceStatusReporter? = null
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
             RelaisNative.wake()
+            statusReporter?.let { reporter -> mainHandler.post { reporter.reportIfChanged() } }
         }
     }
+
+    /** Partage d'écran en cours (type de service « projection » en plus). */
+    @Volatile
+    private var projecting = false
 
     override fun onCreate() {
         super.onCreate()
         instance = this
-        val notification = Notifications.service(this, RelaisNative.connectionState())
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(Notifications.ID_SERVICE, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING)
-        } else {
-            startForeground(Notifications.ID_SERVICE, notification)
-        }
+        enterForeground()
         getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networkCallback)
         startMonitors()
     }
@@ -69,6 +70,40 @@ class RelaisService : Service() {
     fun restartMonitors() {
         stopMonitors()
         startMonitors()
+    }
+
+    private fun enterForeground() {
+        val notification = Notifications.service(this, RelaisNative.connectionState())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING
+            if (projecting) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            startForeground(Notifications.ID_SERVICE, notification, types)
+        } else {
+            startForeground(Notifications.ID_SERVICE, notification)
+        }
+    }
+
+    /**
+     * Ajoute ou retire le type « projection » du service au premier plan, exigé
+     * par Android pendant une capture d'écran. Renvoie `false` en cas de refus.
+     */
+    fun setProjecting(enabled: Boolean): Boolean {
+        projecting = enabled
+        return try {
+            enterForeground()
+            true
+        } catch (e: Exception) {
+            Log.w("Relais", "service de projection : ${e.message}")
+            projecting = false
+            runCatching { enterForeground() }
+            false
+        }
+    }
+
+    /** Met à jour la notification permanente (état, pause du partage, écran partagé). */
+    fun refreshNotification() {
+        getSystemService(NotificationManager::class.java)
+            .notify(Notifications.ID_SERVICE, Notifications.service(this, RelaisNative.connectionState()))
     }
 
     fun onConnectionChanged(state: String) {

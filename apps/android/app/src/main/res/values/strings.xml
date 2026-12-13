@@ -31,4 +31,58 @@
     <string name="perm_contacts_text">Afficher le nom de vos correspondants.</string>
     <string name="perm_battery_title">Fonctionnement en arrière-plan</string>
     <string name="perm_battery_text">Rester connecté écran éteint (désactive l\'optimisation de la batterie pour Relais).</string>
+    <string name="channel_transfers">Fichiers</string>
+    <string name="state_with_pause">%1$s · notifications en pause</string>
+    <string name="sharing_pause">Mettre en pause</string>
+    <string name="sharing_resume">Reprendre</string>
+    <string name="tile_label">Notifications partagées</string>
+    <string name="tile_on">Envoyées à vos appareils</string>
+    <string name="tile_off">En pause</string>
+
+    <string name="perm_files_title">Fichiers du téléphone</string>
+    <string name="perm_files_text">Parcourir et télécharger les fichiers du téléphone depuis vos ordinateurs (accès à tous les fichiers).</string>
+    <string name="perm_remote_title">Contrôle à distance</string>
+    <string name="perm_remote_text">Service d\'accessibilité « Relais » : gestes envoyés par l\'ordinateur pendant un partage d\'écran accepté. Android 13 et plus : autorisez d\'abord les « paramètres restreints » dans les infos de l\'application.</string>
+
+    <string name="remote_service_label">Relais – contrôle à distance</string>
+    <string name="remote_service_description">Rejoue sur ce téléphone les gestes et le texte envoyés par votre ordinateur, uniquement pendant un partage d\'écran que vous avez accepté. Relais ne lit pas le contenu de vos écrans.</string>
+    <string name="remote_disabled_title">Contrôle à distance désactivé</string>
+    <string name="remote_disabled_text">L\'écran est partagé, mais les gestes de l\'ordinateur sont ignorés : activez le service d\'accessibilité « Relais – contrôle à distance ».</string>
+
+    <string name="screen_request_title">Partage d\'écran demandé</string>
+    <string name="screen_request_text">« %1$s » veut afficher et contrôler l\'écran de ce téléphone.</string>
+    <string name="screen_allow">Autoriser</string>
+    <string name="screen_deny">Refuser</string>
+    <string name="screen_denied">Refusé sur le téléphone.</string>
+    <string name="screen_timeout">Pas de réponse sur le téléphone.</string>
+    <string name="screen_busy">Le téléphone partage déjà son écran.</string>
+    <string name="screen_failed">Capture d\'écran impossible sur le téléphone.</string>
+    <string name="screen_stopped_by_user">Partage arrêté sur le téléphone.</string>
+    <string name="screen_unknown_device">Un appareil</string>
+    <string name="screen_sharing_with">Écran partagé avec %1$s</string>
+    <string name="screen_stop">Arrêter le partage</string>
+
+    <string name="file_received_title">Fichier reçu de %1$s</string>
+    <string name="share_label">Envoyer avec Relais</string>
+    <string name="share_choose">Envoyer vers…</string>
+    <string name="share_not_paired">Relais n\'est pas encore appairé.</string>
+    <string name="share_no_device">Aucun appareil en ligne.</string>
+    <string name="share_sending">Envoi vers %1$s…</string>
+    <string name="share_failed">Envoi vers %1$s impossible</string>
+    <string name="share_read_failed">Fichier illisible.</string>
+    <plurals name="share_text_sent">
+        <item quantity="one">Texte copié sur %1$d ordinateur.</item>
+        <item quantity="other">Texte copié sur %1$d ordinateurs.</item>
+        <item quantity="many">Texte copié sur %1$d ordinateurs.</item>
+    </plurals>
+    <plurals name="share_sending_files">
+        <item quantity="one">Envoi de %1$d fichier vers %2$s…</item>
+        <item quantity="other">Envoi de %1$d fichiers vers %2$s…</item>
+        <item quantity="many">Envoi de %1$d fichiers vers %2$s…</item>
+    </plurals>
+    <plurals name="share_sent_files">
+        <item quantity="one">%1$d fichier envoyé à %2$s</item>
+        <item quantity="other">%1$d fichiers envoyés à %2$s</item>
+        <item quantity="many">%1$d fichiers envoyés à %2$s</item>
+    </plurals>
 </resources>

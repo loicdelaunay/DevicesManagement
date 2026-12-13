@@ -26,6 +26,10 @@ class MainActivity : NativeActivity() {
     override fun onResume() {
         super.onResume()
         current = this
+        resumed = true
+        // Une autorisation de stockage a pu être accordée dans les réglages.
+        Files.configure(this)
+        RelaisNative.uiResumed()
         if (RelaisNative.isPaired()) {
             RelaisService.start(this)
             RelaisNative.wake()
@@ -45,6 +49,11 @@ class MainActivity : NativeActivity() {
         RelaisService.instance?.restartMonitors()
     }
 
+    override fun onPause() {
+        resumed = false
+        super.onPause()
+    }
+
     override fun onDestroy() {
         if (current === this) current = null
         super.onDestroy()
@@ -53,6 +62,11 @@ class MainActivity : NativeActivity() {
     companion object {
         @Volatile
         var current: MainActivity? = null
+            private set
+
+        /** Interface au premier plan (une demande peut s'y afficher directement). */
+        @Volatile
+        var resumed = false
             private set
     }
 }
