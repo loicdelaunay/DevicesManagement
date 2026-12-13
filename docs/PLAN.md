@@ -1,0 +1,224 @@
+# Plan — Relais (nom de code, modifiable)
+
+Application open source de synchronisation **téléphone ↔ ordinateurs ↔ serveur** façon « Lien avec Windows / Phone Link » :
+notifications, SMS/MMS, appels, fichiers et prise de contrôle du téléphone depuis un PC.
+Écrite en **Rust**, interface desktop **GPUI Kit** avec un thème **Material Design 3**, serveur **on-premise Linux**.
+
+---
+
+## 1. Contraintes vérifiées (à lire avant tout)
+
+| Sujet | Constat | Conséquence pour le projet |
+|---|---|---|
+| GPUI Kit (longbridge/gpui-kit, v0.13, Apache-2.0) | Cibles : macOS, Windows, Linux, WebAssembly. **Pas Android/iOS.** Pas de thème Material 3 fourni (thèmes à base de tokens sémantiques `ThemeColor`). | Desktop (Windows/macOS) en GPUI Kit + **thème M3 maison** (palette générée HCT via le crate `material-colors`, typo, formes, élévation tonale) + composants M3 manquants (navigation rail, FAB, chips, cartes, top app bar). Android : UI **Jetpack Compose Material 3** (M3 natif, couleurs dynamiques) + **même cœur Rust** via UniFFI. `gpui-mobile` existe mais est trop jeune pour la prod. |
+| Permissions SMS / journal d'appels | Réservées sur le Play Store aux apps SMS/téléphone par défaut. | Distribution **APK via GitHub Releases** (+ F-Droid/Obtainium possibles), pas Play Store. |
+| Android 13+ « paramètres restreints » | Les apps installées hors store doivent faire autoriser manuellement l'accès aux notifications et l'accessibilité. | Assistant d'onboarding qui guide l'utilisateur pas à pas. |
+| Vérification des développeurs Android | Appliquée depuis le 30/09/2026 (Brésil, Indonésie, Singapour, Thaïlande), mondiale en 2027. L'installation via ADB reste possible. | Prévoir un compte développeur (le compte « distribution limitée » est gratuit) avant 2027, sinon installation via ADB. |
+| RCS | Inaccessible aux apps tierces. | SMS/MMS en natif ; les RCS apparaissent comme notifications (réponse rapide via la notification). |
+| Audio des appels | Android interdit aux apps tierces de capter l'audio d'un appel. | V1 : décrocher / refuser / raccrocher / composer depuis le PC, audio sur le téléphone. Audio sur PC = Bluetooth HFP (PC en kit mains libres), phase optionnelle. |
+| Contrôle à distance sans root | Capture d'écran via MediaProjection = consentement sur le téléphone à chaque session (Android 14+). | Mode standard : MediaProjection + AccessibilityService. Mode avancé optionnel : ADB sans fil (type scrcpy), sans consentement par session. |
+| Tâche de fond Android | Le type de service `dataSync` est limité à 6 h / 24 h depuis Android 15. | Service au premier plan de type `remoteMessaging` + `connectedDevice` (et `mediaProjection` pendant une session), exemption d'optimisation batterie, redémarrage au boot, guide anti « tueurs d'apps » des constructeurs. |
+| Presse-papiers | Android 10+ bloque la lecture du presse-papiers en arrière-plan. | PC → téléphone OK ; téléphone → PC via partage / tuile rapide (bonus). |
+
+---
+
+## 2. Architecture
+
+```
+                 ┌──────────── Serveur on-premise (Linux) ─────────────┐
+                 │  relaisd : hub QUIC (mTLS), autorité d'appairage,    │
+                 │  annuaire des appareils, historique SQLite,          │
+                 │  stockage de fichiers, relais des flux, métriques    │
+                 │  → apparaît lui-même comme un appareil               │
+                 └──────▲──────────────────▲──────────────────▲─────────┘
+                        │ QUIC/TLS 1.3      │                  │
+              ┌─────────┴───────┐  ┌───────┴────────┐  ┌──────┴─────────┐
+              │ Android          │  │ Windows        │  │ macOS          │
+              │ service de fond  │  │ GPUI Kit + M3  │  │ GPUI Kit + M3  │
+              │ Compose M3 + Rust│  │ zone de notif. │  │ barre de menus │
+              └─────────▲───────┘  └───────▲────────┘  └──────▲─────────┘
+                        └── chemin direct LAN (mDNS) pour vidéo et fichiers ──┘
+```
+
+- **Hub-and-spoke** : tous les appareils restent connectés au serveur (toujours joignable), qui route, stocke l'historique et met en file les actions pour un appareil hors ligne (ex. « envoyer ce SMS dès que le téléphone revient »).
+- **Chemin direct** sur le réseau local (découverte mDNS `_relais._udp.local`) pour les flux lourds : vidéo du contrôle à distance et transferts de fichiers. Repli automatique via le serveur.
+- **Transport** : QUIC (`quinn`) + TLS 1.3 mutuel (`rustls`) ; repli TCP/TLS (WebSocket sur 443) pour les réseaux qui bloquent l'UDP.
+- **Protocole** : Protobuf (`prost`) versionné ; une enveloppe `{version, id UUIDv7, from, to, horodatage, payload}` ; flux QUIC séparés par canal (contrôle, sync, fichiers, vidéo, entrées en datagrammes).
+- **Synchronisation** : journal d'événements par appareil avec horloge logique hybride ; le serveur est la référence ; chaque client reprend depuis son curseur à la reconnexion ; idempotence par identifiant.
+
+### Sécurité
+
+- Chaque appareil a une identité (clé privée dans le stockage sécurisé de l'OS : Android Keystore, trousseau macOS, DPAPI Windows, fichier 0600 sur le serveur).
+- Le serveur est l'autorité de certification de « la flotte ». Appairage par **QR code** (URL du serveur + jeton à usage unique + empreinte du certificat serveur) puis **code de vérification à 6 chiffres** affiché des deux côtés.
+- Certificats épinglés, révocation d'un appareil depuis n'importe quel client ou la CLI serveur.
+- Contrôle à distance : autorisation explicite sur le téléphone à chaque session + indicateur visible.
+- Historique serveur : chiffrement au repos optionnel (SQLCipher), rétention configurable.
+
+---
+
+## 3. Arborescence du dépôt
+
+```
+DevicesManagement/
+├─ Cargo.toml                 # workspace Rust (version unique)
+├─ crates/
+│  ├─ relais-proto/           # schémas Protobuf + types générés
+│  ├─ relais-crypto/          # identités, certificats, appairage QR + code
+│  ├─ relais-net/             # QUIC, mDNS, reconnexion, repli TCP, relais
+│  ├─ relais-store/           # SQLite (rusqlite), migrations, modèles
+│  ├─ relais-core/            # moteur de sync + services métier
+│  ├─ relais-media/           # décodage vidéo (Media Foundation / VideoToolbox, openh264 en secours), entrées
+│  ├─ relais-ui/              # thème Material 3 pour GPUI Kit + composants M3
+│  └─ relais-ffi/             # bindings UniFFI pour Android (Kotlin)
+├─ apps/
+│  ├─ desktop/                # app GPUI Kit (Windows, macOS ; Linux possible)
+│  ├─ server/                 # relaisd + CLI d'administration
+│  └─ android/                # projet Gradle : Kotlin + Compose M3 + lib Rust (cargo-ndk)
+├─ deploy/                    # Dockerfile, docker-compose.yml, unité systemd, install.sh
+├─ .github/workflows/         # ci.yml, release.yml
+└─ docs/                      # PLAN.md, ADR, guide utilisateur, guide d'installation serveur
+```
+
+---
+
+## 4. Fonctionnalités (V1)
+
+### Notifications
+- Miroir des notifications Android (app, icône, titre, texte, image), suppression synchronisée dans les deux sens.
+- Actions et **réponse rapide** (RemoteInput) : WhatsApp, Signal, Telegram, RCS, etc.
+- Toasts natifs sur PC (WinRT sur Windows, UNUserNotificationCenter sur macOS) avec bouton de réponse.
+- Filtres par application, mode silencieux.
+
+### Messages
+- Conversations SMS/MMS avec contacts (noms, photos), pièces jointes images, recherche, état lu.
+- Envoi SMS/MMS depuis le PC, choix de la SIM (double SIM), file d'attente si le téléphone est hors ligne.
+
+### Appels
+- Fenêtre d'appel entrant sur PC (contact, photo), décrocher / refuser / raccrocher.
+- Composer depuis le PC, journal d'appels, appels manqués.
+- (Optionnel, phase 9) audio sur PC via Bluetooth HFP.
+
+### Fichiers
+- Navigation dans le stockage du téléphone, galerie photos (miniatures MediaStore).
+- Transferts dans tous les sens (téléphone, PC, serveur), glisser-déposer, reprise sur coupure (blocs + hash BLAKE3).
+- « Envoyer vers… » depuis le menu partage Android et depuis le PC.
+- Stockage sur le serveur (dont sauvegarde automatique des photos, optionnelle).
+
+### Contrôle à distance
+- Recopie d'écran 30–60 i/s, débit adaptatif (encodeur matériel MediaCodec H.264).
+- Souris/clavier → appuis, glissements, défilement, saisie de texte, boutons Accueil / Retour / Récents, rotation.
+- Capture d'écran et enregistrement depuis le PC.
+
+### Appareils (le serveur en fait partie)
+- Liste de tous les appareils : téléphones, PC, serveur ; état (en ligne, batterie, réseau, stockage).
+- Faire sonner le téléphone, renommer, révoquer.
+- **Serveur comme appareil** : tableau de bord (CPU, RAM, disque, uptime, appareils connectés, graphiques), ses fichiers, ses notifications (disque plein, tentative d'appairage refusée, mise à jour, service en échec), terminal distant optionnel.
+
+### Paramètres
+- Thème M3 : couleur source, clair/sombre/système. Démarrage automatique, rétention de l'historique, appairage, filtres.
+
+---
+
+## 5. Interface desktop (GPUI Kit + Material 3)
+
+- **Navigation rail** à gauche : Accueil, Messages, Appels, Notifications, Fichiers, Contrôle, Appareils, Paramètres. Sélecteur d'appareil en haut (plusieurs téléphones possibles).
+- **Messages** : liste/détail ; `VirtualList` pour les conversations, `Bubble` / `MessageScroller` pour le fil.
+- **Notifications** : cartes M3 groupées par app, actions inline.
+- **Appels** : journal + pavé numérique ; petite fenêtre séparée « toujours au premier plan » pour l'appel entrant.
+- **Fichiers** : `Tree` + grille de miniatures, file de transferts dans une `Sheet`.
+- **Contrôle** : surface vidéo (élément `surface` sur macOS, images BGRA sur Windows, comme le partage d'écran de Zed) + barre d'outils latérale.
+- **Appareils** : cartes d'état + `Chart` pour les métriques serveur.
+- **Tokens M3** : rôles de couleur (primary, onPrimary, primaryContainer, surfaceContainerLowest→Highest, outline…), échelle typographique (Display → Label), formes (4/8/12/16/28 px), élévation tonale, courbes d'animation « emphasized ». Police Roboto Flex intégrée.
+
+---
+
+## 6. Fonctionnement en arrière-plan
+
+| Plateforme | Mécanisme |
+|---|---|
+| Windows | Instance unique (mutex nommé), icône dans la zone de notification (`tray-icon`), fermer la fenêtre = masquer, démarrage auto (clé `HKCU\…\Run`), raccourci menu Démarrer avec AppUserModelID pour les toasts. |
+| macOS | Bundle `.app`, élément de barre de menus, politique d'activation « accessory » quand la fenêtre est masquée, ouverture à la connexion via `SMAppService`, binaire universel (arm64 + x86_64). |
+| Android | Service au premier plan `remoteMessaging` + `connectedDevice`, `NotificationListenerService`, récepteur SMS + observateur `content://mms-sms`, `TelephonyCallback`, `BOOT_COMPLETED`, exemption batterie, association `CompanionDeviceManager`. |
+| Serveur Linux | Service systemd durci (`DynamicUser`, `ProtectSystem=strict`…) ou conteneur Docker `restart: unless-stopped`. |
+
+---
+
+## 7. Serveur on-premise (`relaisd`)
+
+- Rust : `tokio`, `quinn`, `axum` (API d'appairage, santé, métriques Prometheus), `rusqlite`, `tracing`.
+- Config TOML : adresse d'écoute, URL publique, chemin de stockage, rétention.
+- CLI : `relaisd init` (crée l'autorité et la config), `relaisd pair` (QR code dans le terminal + code), `relaisd devices list|revoke`, `relaisd backup`.
+- Livrables : binaires statiques musl x86_64 et aarch64, paquets `.deb`, image Docker `ghcr.io/loicdelaunay/relais-server`, `docker-compose.yml`, unité systemd, `install.sh`.
+- Exposition : domaine public avec UDP 443 (QUIC) + TCP 443 en repli, **ou** uniquement via VPN (WireGuard/Tailscale).
+
+---
+
+## 8. Phases de réalisation
+
+| Phase | Contenu | Résultat testable |
+|---|---|---|
+| 0 — Fondations | Workspace, conventions, ADR, CI de vérification (fmt, clippy, tests) | Le dépôt compile sur les 3 OS en CI |
+| 1 — Noyau | proto, crypto, net, store, appairage ; `relaisd` minimal (hub + annuaire) ; client de test en ligne de commande | 3 clients simulés s'appairent et échangent via le serveur (tests d'intégration) |
+| 2 — Android de base | App Compose M3, service de fond, onboarding des permissions, UniFFI, scan QR, envoi des notifications | Les notifications du téléphone arrivent sur le serveur |
+| 3 — Desktop de base | Shell GPUI Kit + thème M3, navigation rail, zone de notification, démarrage auto, appairage, vues Appareils et Notifications, toasts natifs | Notifications du téléphone visibles et actionnables sur PC |
+| 4 — Messages & appels | SMS/MMS, contacts, envoi ; appels entrants, actions, journal, composition | Lire/répondre aux SMS et gérer un appel depuis le PC |
+| 5 — Fichiers | Navigation, transferts, glisser-déposer, galerie, stockage serveur | Échanger des fichiers entre tous les appareils |
+| 6 — Contrôle à distance | MediaProjection + MediaCodec → décodage matériel → rendu GPUI ; entrées via accessibilité | Piloter le téléphone depuis le PC |
+| 7 — Serveur comme appareil + packaging | Métriques, alertes, fichiers serveur ; Docker, .deb, systemd, install.sh | Serveur déployable en une commande, visible dans l'app |
+| 8 — CI/CD de release | `release.yml`, signature, sommes de contrôle, mises à jour automatiques des clients | « commit + plateformes » → release publiée |
+| 9 — Optionnel | Audio d'appels (HFP), mode ADB, client Linux desktop, presse-papiers, chiffrement de bout en bout | — |
+
+Ce que je peux valider ici (conteneur Linux) : cœur, serveur, tests d'intégration, compilation GPUI sous Linux, build Android si le SDK/NDK est téléchargeable. Les builds Windows/macOS sont validés sur les runners GitHub Actions ; les tests réels sur tes appareils restent de ton côté.
+
+---
+
+## 9. CI/CD
+
+### `ci.yml` (chaque push / PR)
+- `cargo fmt --check`, `cargo clippy -D warnings`, `cargo test` (Linux).
+- Vérification de compilation desktop sur `windows-latest` et `macos-latest`.
+- `assembleDebug` Android (cargo-ndk), build de l'image Docker serveur.
+- Cache Rust/Gradle.
+
+### `release.yml` (déclenchée par le message de commit)
+Quand tu me dis par exemple **« commit windows android »**, je fais un commit dont le message contient la ligne :
+
+```
+Release: windows, android
+```
+
+Mots-clés : `windows`, `macos`, `android`, `server`, `all` (plus tard `linux`). Version facultative : `Version: 1.4.0`, sinon calcul automatique depuis les commits conventionnels (`feat` → mineure, `fix` → correctif, `BREAKING CHANGE` → majeure) avec `git-cliff`.
+
+Étapes :
+1. **plan** : lit la ligne `Release:`, calcule la version, prépare la matrice des seules plateformes demandées.
+2. **build** (en parallèle) :
+   - Windows x64 : installateur MSI (WiX) + zip portable.
+   - macOS : `.app` universel + `.dmg`, signature et notarisation si les secrets existent.
+   - Android : APK universel + APK arm64-v8a signés.
+   - Serveur : tar.gz musl x86_64/aarch64, `.deb` amd64/arm64, image Docker multi-arch poussée sur GHCR.
+3. **publish** : tag `vX.Y.Z`, GitHub Release avec changelog, `SHA256SUMS`, artefacts.
+- Release depuis `main` = stable ; depuis une autre branche = pré-release (`vX.Y.Z-beta.N`).
+- Déclenchement manuel aussi possible depuis l'onglet Actions (`workflow_dispatch` avec cases à cocher).
+- La version est injectée au build (pas de commit de « bump »).
+
+### Secrets GitHub à créer
+| Secret | Requis ? | Sans lui |
+|---|---|---|
+| `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` | **Oui** | APK non installable / mises à jour impossibles |
+| `APPLE_CERTIFICATE_P12_BASE64`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_APP_PASSWORD` | Non (compte Apple Developer payant) | App non signée : avertissement Gatekeeper, notifications macOS limitées |
+| `WINDOWS_CERTIFICATE_PFX_BASE64`, `WINDOWS_CERTIFICATE_PASSWORD` | Non | Avertissement SmartScreen |
+| `UPDATE_SIGNING_KEY` (ed25519) | Recommandé | Pas de mise à jour automatique vérifiée |
+
+`GITHUB_TOKEN` suffit pour GHCR et la création des releases.
+
+---
+
+## 10. Décisions à valider (choix par défaut entre parenthèses)
+
+1. Nom de l'application (« Relais »).
+2. Licence (MIT OR Apache-2.0, compatible GPUI Kit ; alternative AGPL-3.0 pour protéger le serveur).
+3. Exposition du serveur (domaine public UDP/TCP 443 + VPN supporté).
+4. Signature : as-tu un compte Apple Developer / un certificat Windows ? (non → builds non signés, avertissements).
+5. Audio des appels sur PC (plus tard, phase 9).
+6. Contrôle à distance (mode accessibilité en V1, ADB plus tard).
+7. Client desktop Linux (pas en V1, ajout peu coûteux ensuite).
