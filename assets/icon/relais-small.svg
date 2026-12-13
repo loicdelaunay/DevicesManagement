@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- Relais, variante pour les petites tailles (16 à 24 px). -->
+  <defs>
+    <linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="64" y2="64">
+      <stop offset="0" stop-color="#5F7EF2"/>
+      <stop offset="1" stop-color="#2B3C9C"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#bg)"/>
+  <rect x="28" y="16" width="32" height="24" rx="3" fill="#FFFFFF"/>
+  <rect x="40" y="40" width="8" height="4" fill="#FFFFFF"/>
+  <rect x="36" y="44" width="16" height="4" rx="2" fill="#FFFFFF"/>
+  <rect x="36" y="20" width="20" height="8" rx="2" fill="#FFB547"/>
+  <rect x="4" y="20" width="20" height="40" rx="4" fill="#FFFFFF"/>
+  <rect x="8" y="24" width="12" height="8" rx="2" fill="#FFB547"/>
+</svg>

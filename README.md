@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/icon/relais.svg" width="128" height="128" alt="Icône de Relais"></p>
+
 # Relais
 
 Synchronisation **téléphone ↔ ordinateurs ↔ serveur**, libre et auto-hébergée, dans l'esprit de « Lien avec Windows » :
@@ -184,4 +186,5 @@ docs/PLAN.md      plan du projet
 Code sous licence **MIT OR Apache-2.0** ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
 Interface réalisée avec [Slint](https://slint.dev) (licence libre de redevances) et ses
 [Material 3 Components](https://material.slint.dev) (MIT, embarqués dans `crates/relais-ui/material-1.1.0`).
-Icônes [Material Symbols](https://fonts.google.com/icons) (Apache-2.0).
+Icônes d'interface [Material Symbols](https://fonts.google.com/icons) (Apache-2.0).
+L'icône de l'application est générée par `assets/icon/generate.py` (SVG, PNG, ICO et vecteurs Android) : modifiez ce script plutôt que les fichiers produits.
