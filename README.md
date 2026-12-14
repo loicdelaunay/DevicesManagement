@@ -222,11 +222,15 @@ Créer la clé Android (à conserver précieusement : elle signe toutes les futu
 keytool -genkeypair -v -keystore relais-release.jks -alias relais -keyalg RSA -keysize 4096 -validity 10000
 ```
 
-```bash
-base64 -w0 relais-release.jks
-```
+Puis le fichier en texte (base64), pour le secret `ANDROID_KEYSTORE_BASE64` :
 
-Le résultat de la seconde commande va dans `ANDROID_KEYSTORE_BASE64`.
+- Linux : `base64 -w0 relais-release.jks`
+- macOS : `base64 -i relais-release.jks`
+- Windows (PowerShell, copié dans le presse-papiers) :
+  `[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path .\relais-release.jks))) | Set-Clipboard`
+
+`ANDROID_KEY_ALIAS` vaut `relais` ; `ANDROID_KEYSTORE_PASSWORD` et `ANDROID_KEY_PASSWORD` reçoivent
+le même mot de passe (un fichier de clé PKCS12 n'en a qu'un).
 
 ## Organisation du code
 
