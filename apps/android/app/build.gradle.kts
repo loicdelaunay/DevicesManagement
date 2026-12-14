@@ -40,14 +40,15 @@ android {
     signingConfigs {
         // Signature de release fournie par la CI (secrets) ; sinon clé de debug.
         val keystore = System.getenv("RELAIS_KEYSTORE_FILE")
+        // Secrets saisis sous Windows : fin de ligne éventuelle retirée.
+        fun secret(name: String): String? = System.getenv(name)?.trimEnd('\r', '\n')?.takeIf { it.isNotEmpty() }
         if (keystore != null) {
             create("release") {
                 storeFile = file(keystore)
-                storePassword = System.getenv("RELAIS_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("RELAIS_KEY_ALIAS")
+                storePassword = secret("RELAIS_KEYSTORE_PASSWORD")
+                keyAlias = secret("RELAIS_KEY_ALIAS")
                 // Fichier PKCS12 (format de keytool) : un seul mot de passe pour le fichier et la clé.
-                keyPassword = System.getenv("RELAIS_KEY_PASSWORD")?.takeIf { it.isNotEmpty() }
-                    ?: System.getenv("RELAIS_KEYSTORE_PASSWORD")
+                keyPassword = secret("RELAIS_KEY_PASSWORD") ?: secret("RELAIS_KEYSTORE_PASSWORD")
             }
         }
     }

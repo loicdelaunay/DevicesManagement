@@ -180,6 +180,28 @@ jobs:
           # Espaces et fins de ligne Windows (secret collé ou envoyé depuis PowerShell) ignorés.
           printf '%s' "$KEYSTORE" | tr -d ' \r\n' | base64 --decode > "$RUNNER_TEMP/relais.jks"
           echo "RELAIS_KEYSTORE_FILE=$RUNNER_TEMP/relais.jks" >> "$GITHUB_ENV"
+      - name: Vérification de la clé de signature
+        if: env.HAS_KEYSTORE == 'true'
+        env:
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          pass=$(printf '%s' "$STORE_PASSWORD" | tr -d '\r\n')
+          alias=$(printf '%s' "$KEY_ALIAS" | tr -d '\r\n')
+          if [ "$pass" != "$STORE_PASSWORD" ] || [ "$alias" != "$KEY_ALIAS" ]; then
+            echo "::warning::fin de ligne retirée d'un secret Android (saisie sous Windows)"
+          fi
+          if ! keytool -list -keystore "$RELAIS_KEYSTORE_FILE" -storepass "$pass" > /dev/null 2>&1; then
+            echo "::error::ANDROID_KEYSTORE_PASSWORD ne correspond pas au fichier de clé (ou ANDROID_KEYSTORE_BASE64 est abîmé)"
+            exit 1
+          fi
+          if ! keytool -list -keystore "$RELAIS_KEYSTORE_FILE" -storepass "$pass" -alias "$alias" > /dev/null 2>&1; then
+            echo "::error::alias « $alias » absent du fichier de clé (ANDROID_KEY_ALIAS)"
+            keytool -list -keystore "$RELAIS_KEYSTORE_FILE" -storepass "$pass" | grep -i "entry" || true
+            exit 1
+          fi
+          echo "Clé de signature valide (alias $alias)."
+          keytool -list -v -keystore "$RELAIS_KEYSTORE_FILE" -storepass "$pass" -alias "$alias" | grep -E "SHA256:" || true
       - name: APK de release
         working-directory: apps/android
         env:
