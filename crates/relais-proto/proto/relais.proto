@@ -42,6 +42,8 @@ message DeviceInfo {
   int64 last_seen_ms = 7;
   int64 paired_at_ms = 8;
   DeviceStatus status = 9;
+  repeated string capabilities = 10;
+  repeated string disabled_features = 11;
 }
 
 message DeviceList {
@@ -76,6 +78,11 @@ message Hello {
   string platform = 3;
   // Dernier numéro d'événement reçu par ce client (0 = aucun).
   uint64 last_event_seq = 4;
+  // Fonctions que l'appareil sait faire (voir relais_proto::feature).
+  repeated string capabilities = 5;
+  // Fonctions coupées par l'utilisateur sur cet appareil : il ne les envoie
+  // pas et le serveur ne lui transmet pas les données correspondantes.
+  repeated string disabled_features = 6;
 }
 
 message Welcome {
@@ -84,6 +91,25 @@ message Welcome {
   repeated DeviceInfo devices = 3;
   int64 server_time_ms = 4;
   uint64 latest_event_seq = 5;
+  // Version du serveur (vide : serveur antérieur à 0.3.0).
+  string server_version = 6;
+  // Dernière version publiée connue du serveur.
+  UpdateInfo update = 7;
+}
+
+// Dernière version publiée de Relais, vue par le serveur.
+message UpdateInfo {
+  // Vide : inconnue (pas encore vérifiée, ou vérification désactivée).
+  string version = 1;
+  // Page de la version (notes, téléchargements).
+  string release_page = 2;
+  // Adresse des fichiers de la version, terminée par « / ».
+  string download_base = 3;
+}
+
+// Fonctions coupées sur l'appareil qui envoie cette trame.
+message SetFeatures {
+  repeated string disabled_features = 1;
 }
 
 message SyncComplete {
@@ -401,5 +427,7 @@ message Frame {
     Error error = 24;
     CreatePairingLink create_pairing_link = 25;
     PairingLink pairing_link = 26;
+    SetFeatures set_features = 27;
+    UpdateInfo update_info = 28;
   }
 }

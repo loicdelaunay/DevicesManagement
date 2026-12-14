@@ -7,7 +7,7 @@ import {
 import { Palette } from "std-widgets.slint";
 import { AppState } from "state.slint";
 import { AppIcons } from "icons.slint";
-import { ConnectionChip } from "widgets.slint";
+import { ConnectionChip, FeatureOff } from "widgets.slint";
 import { HomeView } from "views/home.slint";
 import { MessagesView } from "views/messages.slint";
 import { CallsView, IncomingCallBanner } from "views/calls.slint";
@@ -22,7 +22,7 @@ import { NotificationAppsView } from "views/notification_apps.slint";
 export { AppState, AppIcons }
 export {
     DeviceItem, NotificationItem, ConversationItem, MessageItem, CallItem, PermissionItem, FileItem,
-    TargetItem, TransferItem, AppShareItem,
+    TargetItem, TransferItem, AppShareItem, FeatureItem,
 } from "state.slint";
 export { MaterialWindowAdapter } from "@material";
 
@@ -64,9 +64,9 @@ export component AppWindow inherits MaterialWindow {
 
     property <[NavigationItem]> nav_items: [
         { icon: AppIcons.home, selected_icon: AppIcons.home_fill, text: "Accueil" },
-        { icon: AppIcons.chat, selected_icon: AppIcons.chat_fill, text: "Messages", show_badge: AppState.unread_count > 0, badge: AppState.unread_count },
-        { icon: AppIcons.call, selected_icon: AppIcons.call_fill, text: "Appels", show_badge: AppState.missed_calls > 0, badge: AppState.missed_calls },
-        { icon: AppIcons.notifications, selected_icon: AppIcons.notifications_fill, text: "Notifications", show_badge: AppState.notifications.length > 0, badge: AppState.notifications.length },
+        { icon: AppIcons.chat, selected_icon: AppIcons.chat_fill, text: "Messages", show_badge: AppState.unread_count > 0, badge: AppState.unread_count > 0 ? "" + AppState.unread_count : "" },
+        { icon: AppIcons.call, selected_icon: AppIcons.call_fill, text: "Appels", show_badge: AppState.missed_calls > 0, badge: AppState.missed_calls > 0 ? "" + AppState.missed_calls : "" },
+        { icon: AppIcons.notifications, selected_icon: AppIcons.notifications_fill, text: "Notifications", show_badge: AppState.notifications.length > 0, badge: AppState.notifications.length > 0 ? "" + AppState.notifications.length : "" },
         { icon: AppIcons.folder, selected_icon: AppIcons.folder_fill, text: "Fichiers" },
         { icon: AppIcons.screen_share, selected_icon: AppIcons.screen_share_fill, text: "Contrôle" },
         { icon: AppIcons.devices, selected_icon: AppIcons.devices_fill, text: "Appareils" },
@@ -128,17 +128,27 @@ export component AppWindow inherits MaterialWindow {
                             root.page = p;
                         }
                     }
-                    if root.page == 1 : MessagesView {
+                    if root.page == 1 && AppState.feature_messages : MessagesView {
                         vertical_stretch: 1;
                         compact: root.compact;
                     }
-                    if root.page == 2 : CallsView { vertical_stretch: 1; }
-                    if root.page == 3 : NotificationsView { vertical_stretch: 1; }
-                    if root.page == 4 : FilesView {
+                    if root.page == 2 && AppState.feature_calls : CallsView { vertical_stretch: 1; }
+                    if root.page == 3 && AppState.feature_notifications : NotificationsView { vertical_stretch: 1; }
+                    if root.page == 4 && AppState.feature_files : FilesView {
                         vertical_stretch: 1;
                         compact: root.compact;
                     }
-                    if root.page == 5 : ControlView { vertical_stretch: 1; }
+                    if root.page == 5 && AppState.feature_remote_control : ControlView { vertical_stretch: 1; }
+                    // Fonction coupée sur cet appareil.
+                    if (root.page == 1 && !AppState.feature_messages) || (root.page == 2 && !AppState.feature_calls) || (root.page == 3 && !AppState.feature_notifications) || (root.page == 4 && !AppState.feature_files) || (root.page == 5 && !AppState.feature_remote_control) : FeatureOff {
+                        vertical_stretch: 1;
+                        feature: root.page == 1 ? "messages" : root.page == 2 ? "calls" : root.page == 3 ? "notifications" : root.page == 4 ? "files" : "remote_control";
+                        title: (root.page == 1 ? "Messages" : root.page == 2 ? "Appels" : root.page == 3 ? "Notifications" : root.page == 4 ? "Fichiers" : "Contrôle à distance") + " : synchronisation coupée";
+                        text: "Cette fonction est désactivée sur cet appareil (Paramètres › Synchronisation). Rien n'est envoyé ni reçu pour elle.";
+                        enable => {
+                            AppState.set_feature(self.feature, true);
+                        }
+                    }
                     if root.page == 6 : DevicesView { vertical_stretch: 1; }
                     if root.page == 7 : SettingsView {
                         vertical_stretch: 1;

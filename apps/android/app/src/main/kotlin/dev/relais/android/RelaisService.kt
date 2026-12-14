@@ -51,10 +51,11 @@ class RelaisService : Service() {
         super.onDestroy()
     }
 
+    /** Seules les fonctions de synchronisation actives sont surveillées. */
     private fun startMonitors() {
-        smsSync = SmsSync(this).also { it.start() }
-        callMonitor = CallMonitor(this).also { it.start() }
-        statusReporter = DeviceStatusReporter(this).also { it.start() }
+        if (RelaisNative.featureEnabled("messages")) smsSync = SmsSync(this).also { it.start() }
+        if (RelaisNative.featureEnabled("calls")) callMonitor = CallMonitor(this).also { it.start() }
+        if (RelaisNative.featureEnabled("status")) statusReporter = DeviceStatusReporter(this).also { it.start() }
     }
 
     private fun stopMonitors() {

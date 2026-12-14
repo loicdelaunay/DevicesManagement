@@ -23,7 +23,8 @@ use prost::Message;
 use relais_net::{ClientConnection, ClientTls, FrameWriter, FramedStream};
 use relais_proto::{
     Command, CommandResult, CreatePairingLink, DeviceStatus, Event, Frame, Hello, PROTOCOL_VERSION,
-    RenameDevice, RevokeDevice, command, error_code, event, frame, new_id, now_ms,
+    RenameDevice, RevokeDevice, SetFeatures, UpdateInfo, command, error_code, event, frame, new_id,
+    now_ms,
 };
 use relais_store::ClientStore;
 use tokio::sync::{broadcast, mpsc, oneshot, watch};
@@ -46,6 +47,8 @@ pub struct ClientOptions {
     /// Appareil sur batterie (téléphone) : maintien de connexion espacé et
     /// reconnexions moins fréquentes quand le serveur est injoignable.
     pub low_power: bool,
+    /// Fonctions que cet appareil sait faire (voir [`relais_proto::feature`]).
+    pub capabilities: Vec<String>,
 }
 
 impl Default for ClientOptions {
@@ -56,6 +59,10 @@ impl Default for ClientOptions {
             shared_dir: None,
             inbox_dir: None,
             low_power: false,
+            capabilities: relais_proto::feature::ALL
+                .iter()
+                .map(|f| (*f).to_owned())
+                .collect(),
         }
     }
 }
@@ -77,6 +84,10 @@ pub enum ClientEvent {
     Connection(ConnectionState),
     /// La liste des appareils (ou leur état) a changé.
     DevicesChanged,
+    /// Les fonctions actives de cet appareil ont changé.
+    FeaturesChanged,
+    /// Version du serveur ou dernière version publiée connue (voir [`Client::server_info`]).
+    ServerInfo,
     /// Nouvel événement synchronisé (déjà appliqué à l'état).
     Event(Event),
     /// Commande à exécuter par cet appareil ; répondre avec [`Client::report_result`].
@@ -118,6 +129,10 @@ enum Request {
     Admin(Frame, oneshot::Sender<Result<()>>),
     PairingLink(u32, oneshot::Sender<Result<String>>),
     Wake,
+    /// Fonctions coupées modifiées : à annoncer au serveur.
+    Features,
+    /// Synchronisation complète (fonction réactivée).
+    Resync,
     Shutdown,
 }
 
@@ -130,6 +145,7 @@ enum SessionEnd {
 }
 
 const WATERMARK_KEY: &str = "sync_watermark";
+const DISABLED_KEY: &str = "disabled_features";
 
 struct Inner {
     config: DeviceConfig,
@@ -149,6 +165,21 @@ struct Inner {
     files: Mutex<tunnels::FileSettings>,
     /// Sessions d'écran servies par cet appareil : identifiant → file des images.
     screens: Mutex<HashMap<String, mpsc::Sender<tunnels::ScreenOut>>>,
+    /// Fonctions coupées par l'utilisateur sur cet appareil.
+    disabled: Mutex<HashSet<String>>,
+    /// Version du serveur et dernière version publiée qu'il connaît.
+    server: Mutex<ServerInfo>,
+}
+
+/// Ce que le serveur annonce de lui-même à la connexion.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ServerInfo {
+    /// Version du serveur (vide : antérieure à 0.3.0).
+    pub version: String,
+    /// Dernière version publiée de Relais (vide : inconnue).
+    pub latest_version: String,
+    pub release_page: String,
+    pub download_base: String,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -198,6 +229,64 @@ impl Inner {
         Ok(())
     }
 
+    /// Mémorise ce que le serveur annonce ; prévient l'interface si cela change.
+    fn set_server_info(&self, version: String, update: UpdateInfo) {
+        let info = ServerInfo {
+            version,
+            latest_version: update.version,
+            release_page: update.release_page,
+            download_base: update.download_base,
+        };
+        let changed = {
+            let mut current = lock(&self.server);
+            let changed = *current != info;
+            *current = info;
+            changed
+        };
+        if changed {
+            self.emit(ClientEvent::ServerInfo);
+        }
+    }
+
+    /// La fonction est-elle active sur cet appareil ?
+    fn feature_enabled(&self, name: &str) -> bool {
+        !lock(&self.disabled).contains(name)
+    }
+
+    /// L'événement relève-t-il d'une fonction coupée ?
+    fn event_disabled(&self, event: &Event) -> bool {
+        event
+            .body
+            .as_ref()
+            .and_then(relais_proto::feature::of_event)
+            .is_some_and(|f| !self.feature_enabled(f))
+    }
+
+    /// Fonctions coupées, triées (pour le serveur).
+    fn disabled_list(&self) -> Vec<String> {
+        let mut list: Vec<String> = lock(&self.disabled).iter().cloned().collect();
+        list.sort();
+        list
+    }
+
+    /// Reconstruit l'état depuis le cache local, sans les fonctions coupées.
+    fn rebuild_state(&self) -> Result<()> {
+        let mut state = State {
+            device_id: self.config.device_id.clone(),
+            devices: lock(&self.state).devices.clone(),
+            ..Default::default()
+        };
+        for stored in self.store.events()? {
+            if let Ok(event) = Event::decode(stored.payload.as_slice())
+                && !self.event_disabled(&event)
+            {
+                state.apply(&event);
+            }
+        }
+        *lock(&self.state) = state;
+        Ok(())
+    }
+
     /// Enregistre et applique un événement reçu. Renvoie `true` s'il était nouveau.
     fn record_event(&self, event: Event) -> Result<bool> {
         if event.seq == 0 {
@@ -205,7 +294,7 @@ impl Inner {
         }
         let fresh = self.store.insert_event(event.seq, &event.encode_to_vec())?;
         self.advance_watermark()?;
-        if fresh {
+        if fresh && !self.event_disabled(&event) {
             lock(&self.state).apply(&event);
             self.emit(ClientEvent::Event(event));
         }
@@ -229,8 +318,16 @@ impl Client {
     pub fn start(profile: Profile, options: ClientOptions) -> Result<Client> {
         let config = profile.load_config()?;
         let store = ClientStore::open(&profile.database_path())?;
+        let disabled: HashSet<String> = store
+            .get(DISABLED_KEY)?
+            .map(|v| String::from_utf8_lossy(&v).into_owned())
+            .unwrap_or_default()
+            .split(',')
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .collect();
 
-        // Reconstruit l'état depuis le cache local.
+        // Reconstruit l'état depuis le cache local (sans les fonctions coupées).
         let mut state = State {
             device_id: config.device_id.clone(),
             ..Default::default()
@@ -238,7 +335,14 @@ impl Client {
         for stored in store.events()? {
             match Event::decode(stored.payload.as_slice()) {
                 Ok(event) => {
-                    state.apply(&event);
+                    let off = event
+                        .body
+                        .as_ref()
+                        .and_then(relais_proto::feature::of_event)
+                        .is_some_and(|f| disabled.contains(f));
+                    if !off {
+                        state.apply(&event);
+                    }
                 }
                 Err(e) => tracing::warn!("événement {} illisible : {e}", stored.seq),
             }
@@ -266,6 +370,8 @@ impl Client {
             link: Mutex::new(None),
             files: Mutex::new(files),
             screens: Mutex::new(HashMap::new()),
+            disabled: Mutex::new(disabled),
+            server: Mutex::new(ServerInfo::default()),
         });
         let (requests, rx) = mpsc::unbounded_channel();
         let task = tokio::spawn(run(inner.clone(), rx));
@@ -297,7 +403,14 @@ impl Client {
 
     /// Publie un événement (notification, SMS, appel…). Il est conservé dans
     /// la boîte d'envoi jusqu'à l'accusé de réception du serveur.
+    /// Un événement d'une fonction coupée n'est pas envoyé (identifiant vide).
     pub fn publish(&self, body: event::Body) -> Result<String> {
+        if let Some(name) = relais_proto::feature::of_event(&body)
+            && !self.inner.feature_enabled(name)
+        {
+            tracing::debug!("« {name} » coupé : événement non envoyé");
+            return Ok(String::new());
+        }
         let id = new_id();
         let event = Event {
             id: id.clone(),
@@ -346,6 +459,9 @@ impl Client {
 
     /// Met à jour l'état de l'appareil (batterie, réseau…), renvoyé à chaque connexion.
     pub fn update_status(&self, mut status: DeviceStatus) {
+        if !self.inner.feature_enabled(relais_proto::feature::STATUS) {
+            return;
+        }
         status.updated_ms = now_ms();
         *lock(&self.inner.last_status) = Some(status);
         let _ = self.requests.send(Request::Status);
@@ -386,6 +502,60 @@ impl Client {
             .send(Request::Admin(frame, tx))
             .map_err(|_| anyhow!("client arrêté"))?;
         rx.await.map_err(|_| anyhow!("client arrêté"))?
+    }
+
+    /// Fonctions que cet appareil sait faire.
+    pub fn capabilities(&self) -> &[String] {
+        &self.inner.options.capabilities
+    }
+
+    /// La fonction est-elle active sur cet appareil ?
+    pub fn feature_enabled(&self, name: &str) -> bool {
+        self.inner.feature_enabled(name)
+    }
+
+    /// Active ou coupe une fonction sur cet appareil. Coupée, elle n'est plus
+    /// envoyée et le serveur ne transmet plus ses données ; réactivée, les
+    /// données manquées sont récupérées (synchronisation complète).
+    pub fn set_feature(&self, name: &str, enabled: bool) -> Result<()> {
+        let changed = {
+            let mut disabled = lock(&self.inner.disabled);
+            if enabled {
+                disabled.remove(name)
+            } else {
+                disabled.insert(name.to_owned())
+            }
+        };
+        if !changed {
+            return Ok(());
+        }
+        let list = self.inner.disabled_list();
+        self.inner
+            .store
+            .set(DISABLED_KEY, list.join(",").as_bytes())?;
+        self.inner.rebuild_state()?;
+        if !enabled && name == relais_proto::feature::STATUS {
+            *lock(&self.inner.last_status) = None;
+        }
+        let _ = self.requests.send(Request::Features);
+        // Données reçues : récupérer ce qui a été manqué pendant la coupure.
+        let receives_data = [
+            relais_proto::feature::NOTIFICATIONS,
+            relais_proto::feature::MESSAGES,
+            relais_proto::feature::CALLS,
+        ]
+        .contains(&name);
+        if enabled && receives_data {
+            self.inner.set_watermark(0)?;
+            let _ = self.requests.send(Request::Resync);
+        }
+        self.inner.emit(ClientEvent::FeaturesChanged);
+        Ok(())
+    }
+
+    /// Version du serveur et dernière version publiée qu'il connaît.
+    pub fn server_info(&self) -> ServerInfo {
+        lock(&self.inner.server).clone()
     }
 
     /// Demande une reconnexion immédiate (changement de réseau, sortie de veille…).
@@ -475,6 +645,8 @@ async fn run(inner: Arc<Inner>, mut rx: mpsc::UnboundedReceiver<Request>) {
                     }
                     // Boîte d'envoi et état sont persistants : envoyés à la reconnexion.
                     // Les résultats de commande sont renvoyés quand le serveur relivre la commande.
+                    // Annoncées au serveur dans le Hello de la prochaine connexion.
+                    Some(Request::Features | Request::Resync) => {}
                     Some(Request::Flush | Request::Status | Request::Result(_)) => {}
                 }
             }
@@ -527,6 +699,8 @@ async fn session(
             app_version: inner.options.app_version.clone(),
             platform: inner.options.platform.clone(),
             last_event_seq: inner.watermark(),
+            capabilities: inner.options.capabilities.clone(),
+            disabled_features: inner.disabled_list(),
         })))
         .await?;
     let (mut writer, mut reader) = stream.split();
@@ -611,6 +785,14 @@ async fn session(
                     }
                 }
                 Some(Request::Wake) => {}
+                Some(Request::Features) => {
+                    writer
+                        .send(&Frame::new(frame::Body::SetFeatures(SetFeatures {
+                            disabled_features: inner.disabled_list(),
+                        })))
+                        .await?;
+                }
+                Some(Request::Resync) => break SessionEnd::Resync,
             }
         }
     };
@@ -706,6 +888,7 @@ impl Session {
                     state.devices = w.devices;
                 }
                 inner.emit(ClientEvent::DevicesChanged);
+                inner.set_server_info(w.server_version, w.update.unwrap_or_default());
             }
             Some(frame::Body::Event(event)) => {
                 inner.record_event(event)?;
@@ -745,6 +928,25 @@ impl Session {
                     writer
                         .send(&Frame::new(frame::Body::CommandResult(result)))
                         .await?;
+                } else if let Some(name) = cmd
+                    .body
+                    .as_ref()
+                    .and_then(relais_proto::feature::of_command)
+                    .filter(|f| !inner.feature_enabled(f))
+                {
+                    // Fonction coupée sur cet appareil : refus immédiat, sans exécution.
+                    let result = CommandResult {
+                        command_id: cmd.id.clone(),
+                        ok: false,
+                        error: format!(
+                            "« {} » est désactivé sur cet appareil",
+                            relais_proto::feature::label(name)
+                        ),
+                        executor: inner.config.device_id.clone(),
+                    };
+                    writer
+                        .send(&Frame::new(frame::Body::CommandResult(result)))
+                        .await?;
                 } else if lock(&inner.in_flight).insert(cmd.id.clone()) {
                     inner.emit(ClientEvent::Command(cmd));
                 }
@@ -763,6 +965,10 @@ impl Session {
                 if let Some(reply) = self.pending_link.take() {
                     let _ = reply.send(Ok(link.uri));
                 }
+            }
+            Some(frame::Body::UpdateInfo(update)) => {
+                let version = lock(&inner.server).version.clone();
+                inner.set_server_info(version, update);
             }
             Some(frame::Body::Devices(list)) => {
                 lock(&inner.state).devices = list.devices;

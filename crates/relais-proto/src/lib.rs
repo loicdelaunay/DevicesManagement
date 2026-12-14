@@ -160,6 +160,80 @@ impl Frame {
 }
 
 /// Codes d'erreur applicatifs transportés dans [`Error`] et à la fermeture des connexions.
+/// Fonctions de synchronisation, activables séparément sur chaque appareil.
+pub mod feature {
+    use super::{command, event, tunnel_kind};
+
+    pub const NOTIFICATIONS: &str = "notifications";
+    pub const MESSAGES: &str = "messages";
+    pub const CALLS: &str = "calls";
+    pub const FILES: &str = "files";
+    pub const REMOTE_CONTROL: &str = "remote_control";
+    pub const CLIPBOARD: &str = "clipboard";
+    /// État de l'appareil (batterie, réseau, stockage).
+    pub const STATUS: &str = "status";
+
+    /// Toutes les fonctions, dans l'ordre d'affichage.
+    pub const ALL: [&str; 7] = [
+        NOTIFICATIONS,
+        MESSAGES,
+        CALLS,
+        FILES,
+        REMOTE_CONTROL,
+        CLIPBOARD,
+        STATUS,
+    ];
+
+    /// Fonction dont relève un événement.
+    pub fn of_event(body: &event::Body) -> Option<&'static str> {
+        match body {
+            event::Body::NotificationPosted(_) | event::Body::NotificationRemoved(_) => {
+                Some(NOTIFICATIONS)
+            }
+            event::Body::Sms(_) => Some(MESSAGES),
+            event::Body::Call(_) => Some(CALLS),
+            #[allow(unreachable_patterns)]
+            _ => None,
+        }
+    }
+
+    /// Fonction dont relève une commande (`None` : toujours acceptée, ex. faire sonner).
+    pub fn of_command(body: &command::Body) -> Option<&'static str> {
+        match body {
+            command::Body::SendSms(_) => Some(MESSAGES),
+            command::Body::DismissNotification(_)
+            | command::Body::NotificationAction(_)
+            | command::Body::ReplyNotification(_) => Some(NOTIFICATIONS),
+            command::Body::CallControl(_) | command::Body::Dial(_) => Some(CALLS),
+            command::Body::SetClipboard(_) => Some(CLIPBOARD),
+            command::Body::Ring(_) => None,
+        }
+    }
+
+    /// Fonction dont relève un tunnel (fichiers, écran).
+    pub fn of_tunnel(kind: &str) -> Option<&'static str> {
+        match kind {
+            tunnel_kind::FS_LIST | tunnel_kind::FS_FETCH | tunnel_kind::FS_PUSH => Some(FILES),
+            tunnel_kind::SCREEN => Some(REMOTE_CONTROL),
+            _ => None,
+        }
+    }
+
+    /// Nom affiché d'une fonction.
+    pub fn label(name: &str) -> &str {
+        match name {
+            NOTIFICATIONS => "Notifications",
+            MESSAGES => "Messages",
+            CALLS => "Appels",
+            FILES => "Fichiers",
+            REMOTE_CONTROL => "Contrôle à distance",
+            CLIPBOARD => "Presse-papiers",
+            STATUS => "État de l'appareil",
+            other => other,
+        }
+    }
+}
+
 pub mod error_code {
     /// Requête invalide ou inattendue.
     pub const BAD_REQUEST: u32 = 1;
@@ -179,6 +253,22 @@ pub mod error_code {
 mod tests {
     use super::*;
 
+    #[test]
+    fn features_of_events_commands_and_tunnels() {
+        let sms = event::Body::Sms(SmsMessage::default());
+        assert_eq!(feature::of_event(&sms), Some(feature::MESSAGES));
+        let ring = command::Body::Ring(RingDevice::default());
+        assert_eq!(feature::of_command(&ring), None);
+        let clip = command::Body::SetClipboard(SetClipboard::default());
+        assert_eq!(feature::of_command(&clip), Some(feature::CLIPBOARD));
+        assert_eq!(
+            feature::of_tunnel(tunnel_kind::SCREEN),
+            Some(feature::REMOTE_CONTROL)
+        );
+        assert_eq!(feature::of_tunnel("inconnu"), None);
+        assert_eq!(feature::label(feature::FILES), "Fichiers");
+    }
+
     #[tokio::test]
     async fn frame_roundtrip() {
         let frame = Frame::new(frame::Body::Hello(Hello {
@@ -186,6 +276,8 @@ mod tests {
             app_version: "0.1.0".into(),
             platform: "test".into(),
             last_event_seq: 42,
+            capabilities: vec![feature::FILES.into()],
+            disabled_features: vec![],
         }));
         let mut buf = Vec::new();
         write_frame(&mut buf, &frame).await.unwrap();

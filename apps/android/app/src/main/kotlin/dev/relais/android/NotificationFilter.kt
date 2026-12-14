@@ -21,7 +21,6 @@ import java.util.Locale
  */
 object NotificationFilter {
     private const val PREFS = "notification_sharing"
-    private const val KEY_ENABLED = "enabled"
     private const val KEY_DEFAULT = "default_enabled"
     private const val KEY_ALLOWED = "allowed"
     private const val KEY_BLOCKED = "blocked"
@@ -35,8 +34,12 @@ object NotificationFilter {
     private fun set(prefs: SharedPreferences, key: String): MutableSet<String> =
         HashSet(prefs.getStringSet(key, emptySet()) ?: emptySet())
 
-    /** Interrupteur général. */
-    fun isEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_ENABLED, true)
+    /**
+     * Interrupteur général : c'est la fonction de synchronisation « notifications »
+     * du cœur (même réglage que Paramètres › Synchronisation).
+     */
+    @Suppress("UNUSED_PARAMETER")
+    fun isEnabled(context: Context): Boolean = RelaisNative.featureEnabled("notifications")
 
     /** L'application est-elle partagée (indépendamment de l'interrupteur général) ? */
     fun appEnabled(context: Context, pkg: String): Boolean {
@@ -60,10 +63,22 @@ object NotificationFilter {
         prefs.edit().putStringSet(KEY_SEEN, seen).putString(LABEL_PREFIX + pkg, label).apply()
     }
 
+    /** Le cœur prévient ensuite par « features_changed » ([onFeaturesChanged]). */
+    @Suppress("UNUSED_PARAMETER")
     fun setEnabled(context: Context, enabled: Boolean) {
-        prefs(context).edit().putBoolean(KEY_ENABLED, enabled).apply()
+        RelaisNative.setFeature("notifications", enabled)
+    }
+
+    /**
+     * Fonctions de synchronisation changées (interface, tuile, notification) :
+     * notifications republiées ou retirées, surveillances redémarrées.
+     */
+    fun onFeaturesChanged(context: Context) {
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            RelaisService.instance?.restartMonitors()
+            refreshIndicators(context)
+        }
         NotificationService.instance?.resync()
-        refreshIndicators(context)
     }
 
     fun toggle(context: Context) = setEnabled(context, !isEnabled(context))

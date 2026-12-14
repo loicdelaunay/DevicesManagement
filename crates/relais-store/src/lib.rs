@@ -56,7 +56,8 @@ fn migrate(conn: &mut Connection, migrations: &[&str]) -> Result<()> {
 
 // ====================================================================== Serveur
 
-const SERVER_MIGRATIONS: &[&str] = &[r#"
+const SERVER_MIGRATIONS: &[&str] = &[
+    r#"
 CREATE TABLE devices (
     id              TEXT PRIMARY KEY,
     name            TEXT NOT NULL,
@@ -93,7 +94,12 @@ CREATE TABLE commands (
     state       INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX commands_target ON commands(target, state);
-"#];
+"#,
+    r#"
+ALTER TABLE devices ADD COLUMN capabilities TEXT NOT NULL DEFAULT '';
+ALTER TABLE devices ADD COLUMN disabled_features TEXT NOT NULL DEFAULT '';
+"#,
+];
 
 /// Appareil connu du serveur.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,6 +115,21 @@ pub struct DeviceRecord {
     pub revoked: bool,
     /// Dernier `DeviceStatus` reçu (Protobuf).
     pub status: Option<Vec<u8>>,
+    /// Fonctions que l'appareil sait faire (vide : inconnues).
+    pub capabilities: Vec<String>,
+    /// Fonctions coupées sur l'appareil.
+    pub disabled_features: Vec<String>,
+}
+
+fn join_list(items: &[String]) -> String {
+    items.join(",")
+}
+
+fn split_list(text: String) -> Vec<String> {
+    text.split(',')
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect()
 }
 
 /// Événement historisé.
@@ -144,7 +165,8 @@ pub struct ServerStore {
 }
 
 const DEVICE_COLUMNS: &str = "id, name, kind, platform, app_version, cert_fingerprint, \
-                              paired_at_ms, last_seen_ms, revoked, status";
+                              paired_at_ms, last_seen_ms, revoked, status, capabilities, \
+                              disabled_features";
 
 fn device_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DeviceRecord> {
     Ok(DeviceRecord {
@@ -158,6 +180,8 @@ fn device_from_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<DeviceRecord> {
         last_seen_ms: r.get(7)?,
         revoked: r.get::<_, i64>(8)? != 0,
         status: r.get(9)?,
+        capabilities: split_list(r.get(10)?),
+        disabled_features: split_list(r.get(11)?),
     })
 }
 
@@ -261,6 +285,27 @@ impl ServerStore {
              app_version = CASE WHEN ?3 = '' THEN app_version ELSE ?3 END, \
              platform = CASE WHEN ?4 = '' THEN platform ELSE ?4 END WHERE id = ?1",
             params![id, last_seen_ms, app_version, platform],
+        )?;
+        Ok(())
+    }
+
+    /// Capacités et fonctions coupées annoncées par l'appareil.
+    pub fn set_device_features(
+        &self,
+        id: &str,
+        capabilities: Option<&[String]>,
+        disabled: &[String],
+    ) -> Result<()> {
+        let conn = self.conn();
+        if let Some(capabilities) = capabilities {
+            conn.execute(
+                "UPDATE devices SET capabilities = ?2 WHERE id = ?1",
+                params![id, join_list(capabilities)],
+            )?;
+        }
+        conn.execute(
+            "UPDATE devices SET disabled_features = ?2 WHERE id = ?1",
+            params![id, join_list(disabled)],
         )?;
         Ok(())
     }
@@ -625,7 +670,27 @@ mod tests {
             last_seen_ms: 0,
             revoked: false,
             status: None,
+            capabilities: Vec::new(),
+            disabled_features: Vec::new(),
         }
+    }
+
+    #[test]
+    fn device_features_are_stored() {
+        let s = ServerStore::open_in_memory().unwrap();
+        s.upsert_device(&device("a")).unwrap();
+        assert!(s.device("a").unwrap().unwrap().capabilities.is_empty());
+        let caps = vec!["notifications".to_owned(), "files".to_owned()];
+        s.set_device_features("a", Some(&caps), &["files".to_owned()])
+            .unwrap();
+        let d = s.device("a").unwrap().unwrap();
+        assert_eq!(d.capabilities, caps);
+        assert_eq!(d.disabled_features, vec!["files".to_owned()]);
+        // Sans capacités : seules les fonctions coupées changent.
+        s.set_device_features("a", None, &[]).unwrap();
+        let d = s.device("a").unwrap().unwrap();
+        assert_eq!(d.capabilities, caps);
+        assert!(d.disabled_features.is_empty());
     }
 
     #[test]

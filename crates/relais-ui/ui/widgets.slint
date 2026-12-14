@@ -2,6 +2,7 @@
 
 import {
     MaterialPalette, MaterialTypography, MaterialStyleMetrics, MaterialText, Icon, ScrollView,
+    TonalButton,
 } from "@material";
 import { AppIcons } from "icons.slint";
 
@@ -147,6 +148,29 @@ export component EmptyState inherits VerticalLayout {
 
 // Fonctions utilitaires.
 export global Helpers {
+    // Icône d'une fonction de synchronisation.
+    public pure function feature_icon(id: string) -> image {
+        if id == "notifications" {
+            return AppIcons.notifications;
+        }
+        if id == "messages" {
+            return AppIcons.chat;
+        }
+        if id == "calls" {
+            return AppIcons.call;
+        }
+        if id == "files" {
+            return AppIcons.folder;
+        }
+        if id == "remote_control" {
+            return AppIcons.screen_share;
+        }
+        if id == "clipboard" {
+            return AppIcons.content_paste;
+        }
+        return AppIcons.battery_full;
+    }
+
     // Icône d'appareil selon son type.
     public pure function device_icon(kind: string) -> image {
         if kind == "phone" {
@@ -199,6 +223,56 @@ export component SelectChip {
             text: root.text;
             style: MaterialTypography.label_large;
             color: root.selected ? MaterialPalette.on_secondary_container : MaterialPalette.on_surface_variant;
+        }
+    }
+}
+
+// Page d'une fonction coupée sur cet appareil, avec un bouton pour la réactiver.
+export component FeatureOff inherits VerticalLayout {
+    in property <string> feature;
+    in property <string> title;
+    in property <string> text;
+    callback enable();
+    alignment: center;
+    padding: 32px;
+    spacing: 16px;
+
+    HorizontalLayout {
+        alignment: center;
+        Rectangle {
+            width: 72px;
+            height: 72px;
+            border_radius: 36px;
+            background: MaterialPalette.surface_container_high;
+            Icon {
+                width: 32px;
+                source: Helpers.feature_icon(root.feature);
+                colorize: MaterialPalette.on_surface_variant;
+            }
+        }
+    }
+    MaterialText {
+        text: root.title;
+        horizontal_alignment: center;
+        wrap: word_wrap;
+        style: MaterialTypography.title_large;
+        color: MaterialPalette.on_surface;
+    }
+    MaterialText {
+        text: root.text;
+        horizontal_alignment: center;
+        wrap: word_wrap;
+        style: MaterialTypography.body_medium;
+        color: MaterialPalette.on_surface_variant;
+    }
+    HorizontalLayout {
+        alignment: center;
+        TonalButton {
+            text: "Activer";
+            icon: AppIcons.check;
+            clicked => {
+                root.enable();
+            }
         }
     }
 }

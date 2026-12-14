@@ -16,6 +16,8 @@ struct Entry {
     tx: mpsc::Sender<Frame>,
     conn: Connection,
     generation: u64,
+    /// Fonctions coupées sur l'appareil : ses données ne lui sont pas envoyées.
+    disabled: HashSet<String>,
 }
 
 /// Sessions actives, une par appareil.
@@ -32,7 +34,13 @@ impl Hub {
 
     /// Enregistre la session d'un appareil ; une session précédente du même
     /// appareil est fermée. Renvoie le numéro de génération de la session.
-    pub fn register(&self, device_id: &str, tx: mpsc::Sender<Frame>, conn: Connection) -> u64 {
+    pub fn register(
+        &self,
+        device_id: &str,
+        tx: mpsc::Sender<Frame>,
+        conn: Connection,
+        disabled: HashSet<String>,
+    ) -> u64 {
         let generation = self.generation.fetch_add(1, Ordering::Relaxed) + 1;
         let previous = self.sessions().insert(
             device_id.to_owned(),
@@ -40,6 +48,7 @@ impl Hub {
                 tx,
                 conn,
                 generation,
+                disabled,
             },
         );
         if let Some(old) = previous {
@@ -63,6 +72,20 @@ impl Hub {
         } else {
             false
         }
+    }
+
+    /// Fonctions coupées d'un appareil connecté.
+    pub fn set_disabled(&self, device_id: &str, disabled: HashSet<String>) {
+        if let Some(entry) = self.sessions().get_mut(device_id) {
+            entry.disabled = disabled;
+        }
+    }
+
+    /// La fonction est-elle coupée sur cet appareil connecté ?
+    pub fn feature_disabled(&self, device_id: &str, feature: &str) -> bool {
+        self.sessions()
+            .get(device_id)
+            .is_some_and(|e| e.disabled.contains(feature))
     }
 
     pub fn is_online(&self, device_id: &str) -> bool {

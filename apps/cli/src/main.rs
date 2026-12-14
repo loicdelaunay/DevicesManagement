@@ -120,6 +120,16 @@ enum Commands {
     },
     /// Liste les appareils de la flotte.
     Devices,
+    /// Affiche ou change les fonctions synchronisées par cet appareil
+    /// (notifications, messages, calls, files, remote_control, clipboard, status).
+    Features {
+        /// Fonctions à activer.
+        #[arg(long = "on")]
+        on: Vec<String>,
+        /// Fonctions à couper.
+        #[arg(long = "off")]
+        off: Vec<String>,
+    },
     /// Supprime l'appairage local de ce profil.
     Forget,
 }
@@ -291,7 +301,39 @@ async fn main() -> Result<()> {
                     };
                     let online = if d.online { "en ligne" } else { "hors ligne" };
                     println!("{}  {:<10} {:<10} {}{me}", d.id, kind, online, d.name);
+                    if !d.disabled_features.is_empty() {
+                        println!("    coupé : {}", d.disabled_features.join(", "));
+                    }
                 }
+            }
+            client.shutdown().await;
+        }
+        Commands::Features { on, off } => {
+            let (client, mut rx) = connect(&profile).await?;
+            for name in &on {
+                client.set_feature(name, true)?;
+            }
+            for name in &off {
+                client.set_feature(name, false)?;
+            }
+            if !on.is_empty() || !off.is_empty() {
+                // Laisse le temps d'annoncer le changement au serveur.
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                    while let Ok(e) = rx.recv().await {
+                        if matches!(e, ClientEvent::DevicesChanged) {
+                            break;
+                        }
+                    }
+                })
+                .await;
+            }
+            for name in relais_proto::feature::ALL {
+                let state = if client.feature_enabled(name) {
+                    "activé"
+                } else {
+                    "coupé"
+                };
+                println!("{:<16} {state}", name);
             }
             client.shutdown().await;
         }
@@ -392,6 +434,23 @@ async fn report_command(
 fn print_event(client: &Client, event: &ClientEvent) {
     match event {
         ClientEvent::Connection(state) => println!("[connexion] {state:?}"),
+        ClientEvent::FeaturesChanged => println!("[fonctions] changées"),
+        ClientEvent::ServerInfo => {
+            let info = client.server_info();
+            println!(
+                "[serveur] version {} ; dernière publiée : {}",
+                if info.version.is_empty() {
+                    "?"
+                } else {
+                    &info.version
+                },
+                if info.latest_version.is_empty() {
+                    "?"
+                } else {
+                    &info.latest_version
+                }
+            );
+        }
         ClientEvent::DevicesChanged => {
             let state = client.state();
             let online: Vec<_> = state

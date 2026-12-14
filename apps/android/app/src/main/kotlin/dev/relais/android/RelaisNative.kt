@@ -62,6 +62,12 @@ object RelaisNative {
     /** L'interface revient au premier plan (elle relit autorisations et réglages). */
     @JvmStatic external fun uiResumed()
 
+    /** Fonction de synchronisation active ? (notifications, messages, calls, files, remote_control, clipboard, status) */
+    @JvmStatic external fun featureEnabled(name: String): Boolean
+
+    /** Active ou coupe une fonction de synchronisation sur ce téléphone. */
+    @JvmStatic external fun setFeature(name: String, enabled: Boolean)
+
     // ----------------------------------------------------------- Appels depuis Rust
 
     @JvmStatic
@@ -93,6 +99,7 @@ object RelaisNative {
                 "screen_input" -> ScreenShare.onInput(app, json)
                 "screen_stopped" -> ScreenShare.onStopped(JSONObject(json).getString("sessionId"))
                 "file_received" -> Files.onReceived(app, json)
+                "features_changed" -> NotificationFilter.onFeaturesChanged(app)
                 "set_clipboard" -> Clipboard.set(app, JSONObject(json).getString("text"))
                 "set_notification_sharing" ->
                     NotificationFilter.setEnabled(app, JSONObject(json).getBoolean("enabled"))

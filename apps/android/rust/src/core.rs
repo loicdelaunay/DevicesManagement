@@ -116,6 +116,10 @@ impl Core {
             shared_dir: files.shared,
             inbox_dir: files.inbox,
             low_power: true,
+            capabilities: relais_proto::feature::ALL
+                .iter()
+                .map(|f| (*f).to_owned())
+                .collect(),
         };
         let client = {
             let _guard = self.runtime.enter();
@@ -160,6 +164,7 @@ impl Core {
                     Ok(ClientEvent::Connection(state)) => {
                         sink.on_connection(connection_name(state))
                     }
+                    Ok(ClientEvent::FeaturesChanged) => sink.on_event("features_changed", "{}"),
                     Ok(ClientEvent::ScreenRequested {
                         session_id,
                         from,
@@ -255,6 +260,22 @@ impl Core {
     pub fn wake(&self) {
         if let Some(client) = self.client() {
             client.wake();
+        }
+    }
+
+    /// La fonction est-elle active ? (`true` tant que l'appareil n'est pas appairé.)
+    pub fn feature_enabled(&self, name: &str) -> bool {
+        self.client().is_none_or(|c| c.feature_enabled(name))
+    }
+
+    /// Active ou coupe une fonction de synchronisation.
+    pub fn set_feature(&self, name: &str, enabled: bool) -> Result<()> {
+        match self.client() {
+            Some(client) => {
+                let _guard = self.runtime.enter();
+                client.set_feature(name, enabled)
+            }
+            None => Ok(()),
         }
     }
 

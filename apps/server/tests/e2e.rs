@@ -75,7 +75,7 @@ fn start_client_with(
             platform: "test".into(),
             shared_dir,
             inbox_dir: Some(profile.dir().join("recus")),
-            low_power: false,
+            ..ClientOptions::default()
         },
     )
     .unwrap();
@@ -613,4 +613,147 @@ async fn screen_sharing_session() {
 #[allow(dead_code)]
 fn assert_exists(p: &Path) {
     assert!(p.exists(), "{} absent", p.display());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn features_can_be_turned_off_per_device() {
+    use relais_proto::feature;
+
+    let f = Fixture::start();
+    let phone_profile = f.pair("Téléphone", DeviceKind::Phone).await;
+    let desktop_profile = f.pair("PC", DeviceKind::Desktop).await;
+    let phone_id = phone_profile.load_config().unwrap().device_id;
+    let desktop_id = desktop_profile.load_config().unwrap().device_id;
+    let storage = f.dir.path().join("stockage");
+    std::fs::create_dir_all(&storage).unwrap();
+    let (phone, mut phone_rx) = start_client_with(&phone_profile, Some(storage));
+    let (desktop, mut desktop_rx) = start_client(&desktop_profile);
+    wait_connected(&phone, &mut phone_rx).await;
+    wait_connected(&desktop, &mut desktop_rx).await;
+
+    // Capacités annoncées et vues par les autres appareils (liste mise à jour
+    // quand le téléphone se connecte).
+    let has_caps = |c: &Client| {
+        c.state()
+            .device(&phone_id)
+            .is_some_and(|d| d.capabilities.iter().any(|c| c == feature::MESSAGES))
+    };
+    if !has_caps(&desktop) {
+        wait_for(&mut desktop_rx, |e| {
+            matches!(e, ClientEvent::DevicesChanged)
+                .then_some(())
+                .filter(|_| has_caps(&desktop))
+        })
+        .await;
+    }
+
+    // L'ordinateur coupe les notifications : le serveur ne les lui envoie plus.
+    desktop.set_feature(feature::NOTIFICATIONS, false).unwrap();
+    assert!(!desktop.feature_enabled(feature::NOTIFICATIONS));
+    wait_for(&mut desktop_rx, |e| match e {
+        ClientEvent::DevicesChanged => desktop
+            .state()
+            .device(&desktop_id)
+            .is_some_and(|d| {
+                d.disabled_features
+                    .iter()
+                    .any(|f| f == feature::NOTIFICATIONS)
+            })
+            .then_some(()),
+        _ => None,
+    })
+    .await;
+    phone
+        .publish(notification("n1", "Pendant la coupure"))
+        .unwrap();
+    phone
+        .publish(event::Body::Sms(SmsMessage {
+            id: "sms:1".into(),
+            thread_id: "1".into(),
+            address: "+33600000000".into(),
+            body: "Repère".into(),
+            date_ms: relais_proto::now_ms(),
+            ..Default::default()
+        }))
+        .unwrap();
+    // Les événements arrivent dans l'ordre : le SMS sert de repère.
+    let first = wait_for(&mut desktop_rx, |e| match e {
+        ClientEvent::Event(ev) => ev.body.clone(),
+        _ => None,
+    })
+    .await;
+    assert!(matches!(first, event::Body::Sms(_)), "reçu : {first:?}");
+    assert!(desktop.state().notifications_sorted().is_empty());
+
+    // Le téléphone coupe les messages et les fichiers : commandes et tunnels refusés.
+    phone.set_feature(feature::MESSAGES, false).unwrap();
+    phone.set_feature(feature::FILES, false).unwrap();
+    wait_for(&mut desktop_rx, |e| match e {
+        ClientEvent::DevicesChanged => desktop
+            .state()
+            .device(&phone_id)
+            .is_some_and(|d| d.disabled_features.len() == 2)
+            .then_some(()),
+        _ => None,
+    })
+    .await;
+    let id = desktop
+        .send_command(
+            &phone_id,
+            command::Body::SendSms(SendSms {
+                address: "+33611111111".into(),
+                body: "Ne doit pas partir".into(),
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    let result = wait_for(&mut desktop_rx, |e| match e {
+        ClientEvent::CommandResult(r) if r.command_id == id => Some(r.clone()),
+        _ => None,
+    })
+    .await;
+    assert!(!result.ok);
+    assert!(result.error.contains("désactivé"), "{}", result.error);
+    let err = desktop.list_files(&phone_id, "").await.unwrap_err();
+    assert!(err.to_string().contains("désactivé"), "{err:#}");
+    // Un SMS publié pendant la coupure n'est pas envoyé.
+    assert_eq!(
+        phone
+            .publish(event::Body::Sms(SmsMessage {
+                id: "sms:2".into(),
+                body: "Coupé".into(),
+                ..Default::default()
+            }))
+            .unwrap(),
+        ""
+    );
+
+    // L'ordinateur réactive les notifications : celle manquée est récupérée.
+    desktop.set_feature(feature::NOTIFICATIONS, true).unwrap();
+    wait_for(&mut desktop_rx, |e| match e {
+        ClientEvent::Event(ev) => matches!(
+            &ev.body,
+            Some(event::Body::NotificationPosted(n)) if n.key == "n1"
+        )
+        .then_some(()),
+        _ => None,
+    })
+    .await;
+    // Celles reçues avant la coupure sont de nouveau affichées, avec la manquée.
+    assert!(
+        desktop
+            .state()
+            .notifications_sorted()
+            .iter()
+            .any(|n| n.data.key == "n1")
+    );
+
+    // Le choix survit au redémarrage.
+    phone.shutdown().await;
+    let (phone, _rx) = start_client_with(&phone_profile, None);
+    assert!(!phone.feature_enabled(feature::MESSAGES));
+    assert!(phone.feature_enabled(feature::NOTIFICATIONS));
+    phone.shutdown().await;
+    desktop.shutdown().await;
+    f.server.shutdown().await;
 }

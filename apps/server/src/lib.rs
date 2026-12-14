@@ -27,8 +27,9 @@ use relais_net::{Connection, Endpoint, FrameWriter, FramedStream, ServerTls, Var
 use relais_proto::{
     Command, CommandAck, CommandResult, DeviceInfo, DeviceKind, DeviceList, DeviceStatus, Event,
     EventAck, Frame, NotificationPosted, PROTOCOL_VERSION, PairRequest, PairResponse, PairingLink,
-    SyncComplete, TunnelMessage, TunnelOpen, TunnelReply, Welcome, command, error_code, event,
-    frame, new_id, now_ms, read_message, tunnel_kind, tunnel_message, write_message,
+    SetFeatures, SyncComplete, TunnelMessage, TunnelOpen, TunnelReply, UpdateInfo, Welcome,
+    command, error_code, event, feature, frame, new_id, now_ms, read_message, tunnel_kind,
+    tunnel_message, write_message,
 };
 use relais_store::{DeviceRecord, ServerStore, StoredCommand, TokenCheck};
 use tokio::sync::mpsc;
@@ -92,6 +93,8 @@ pub fn init(paths: &Paths, options: InitOptions) -> Result<Config> {
         last_seen_ms: now_ms(),
         revoked: false,
         status: None,
+        capabilities: vec![feature::FILES.to_owned(), feature::STATUS.to_owned()],
+        disabled_features: Vec::new(),
     })?;
     config::write_file(&paths.config(), config.to_toml()?.as_bytes(), false)?;
     Ok(config)
@@ -186,12 +189,20 @@ impl RunningServer {
         for task in &self.tasks {
             task.abort();
         }
-        self.endpoint.wait_idle().await;
+        // Laisse partir les annonces de fermeture, sans attendre indéfiniment
+        // une connexion dont le client a disparu.
+        let _ = tokio::time::timeout(Duration::from_secs(2), self.endpoint.wait_idle()).await;
     }
 }
 
 /// Démarre le serveur : écoute QUIC, métriques et maintenance.
 pub fn start(ctx: ServerContext) -> Result<RunningServer> {
+    // Fonctions du serveur (aussi pour un serveur installé avant leur apparition).
+    ctx.store.set_device_features(
+        &ctx.server_id.to_string(),
+        Some(&[feature::FILES.to_owned(), feature::STATUS.to_owned()]),
+        &[],
+    )?;
     let tls = ServerTls {
         ca_der: ctx.ca.certificate_der().to_vec(),
         server_cert_der: ctx.server_cert.clone(),
@@ -204,6 +215,7 @@ pub fn start(ctx: ServerContext) -> Result<RunningServer> {
         hub: Hub::default(),
         pair_failures: Mutex::new(HashMap::new()),
         metrics: Mutex::new(Metrics::new(&ctx.paths.data_dir)),
+        update: Mutex::new(UpdateInfo::default()),
         ctx,
     });
 
@@ -214,9 +226,12 @@ pub fn start(ctx: ServerContext) -> Result<RunningServer> {
             while let Some(incoming) = endpoint.accept().await {
                 let shared = shared.clone();
                 tokio::spawn(async move {
-                    match incoming.await {
-                        Ok(conn) => shared.handle_connection(conn).await,
-                        Err(e) => tracing::debug!("poignée de main échouée : {e}"),
+                    // Poignée de main bornée : un client disparu en pleine connexion
+                    // n'occupe pas le serveur jusqu'au délai d'inactivité.
+                    match tokio::time::timeout(HANDSHAKE_TIMEOUT, incoming).await {
+                        Ok(Ok(conn)) => shared.handle_connection(conn).await,
+                        Ok(Err(e)) => tracing::debug!("poignée de main échouée : {e}"),
+                        Err(_) => tracing::debug!("poignée de main trop longue"),
                     }
                 });
             }
@@ -250,6 +265,8 @@ struct Shared {
     hub: Hub,
     pair_failures: Mutex<HashMap<IpAddr, Vec<Instant>>>,
     metrics: Mutex<Metrics>,
+    /// Dernière version publiée connue (vide tant qu'elle n'a pas été vérifiée).
+    update: Mutex<UpdateInfo>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -308,9 +325,20 @@ impl Shared {
                     kind: d.kind,
                     platform: d.platform,
                     paired_at_ms: d.paired_at_ms,
+                    capabilities: d.capabilities,
+                    disabled_features: d.disabled_features,
                 }
             })
             .collect())
+    }
+
+    /// La fonction est-elle coupée sur l'appareil (connecté ou non) ?
+    fn target_disabled(&self, device_id: &str, name: &str) -> Result<bool> {
+        Ok(self
+            .ctx
+            .store
+            .device(device_id)?
+            .is_some_and(|d| d.disabled_features.iter().any(|f| f == name)))
     }
 
     fn broadcast_devices(&self) {
@@ -465,6 +493,8 @@ impl Shared {
             last_seen_ms: 0,
             revoked: false,
             status: None,
+            capabilities: Vec::new(),
+            disabled_features: Vec::new(),
         })?;
         tracing::info!("nouvel appareil appairé : {name} ({})", issued.device_id);
         self.notify(
@@ -543,15 +573,26 @@ impl Shared {
             &sanitize_name(&hello.app_version, ""),
             &sanitize_name(&hello.platform, ""),
         )?;
+        let capabilities = clean_features(&hello.capabilities);
+        let disabled = clean_features(&hello.disabled_features);
+        self.ctx.store.set_device_features(
+            &device_id,
+            (!capabilities.is_empty()).then_some(capabilities.as_slice()),
+            &disabled,
+        )?;
+        let disabled: HashSet<String> = disabled.into_iter().collect();
 
         // Enregistrement AVANT le rattrapage : aucun événement ne peut être manqué.
         let (live_tx, mut live_rx) = mpsc::channel(hub::SESSION_QUEUE);
-        let generation = self.hub.register(&device_id, live_tx, conn.clone());
+        let generation = self
+            .hub
+            .register(&device_id, live_tx, conn.clone(), disabled.clone());
         tracing::info!("appareil connecté : {device_id}");
         self.broadcast_devices();
 
         let result = async {
             let latest = self.ctx.store.latest_event_seq()?;
+            let update = lock(&self.update).clone();
             writer
                 .send(&Frame::new(frame::Body::Welcome(Welcome {
                     device_id: device_id.clone(),
@@ -559,6 +600,8 @@ impl Shared {
                     devices: self.device_list()?,
                     server_time_ms: now_ms(),
                     latest_event_seq: latest,
+                    server_version: version().to_owned(),
+                    update: Some(update),
                 })))
                 .await?;
 
@@ -572,8 +615,16 @@ impl Shared {
                 for stored in batch {
                     let mut event = Event::decode(stored.payload.as_slice())?;
                     event.seq = stored.seq;
-                    writer.send(&Frame::new(frame::Body::Event(event))).await?;
                     sent_upto = stored.seq;
+                    // Données d'une fonction coupée sur cet appareil : non transmises.
+                    let skip = event
+                        .body
+                        .as_ref()
+                        .and_then(feature::of_event)
+                        .is_some_and(|f| disabled.contains(f));
+                    if !skip {
+                        writer.send(&Frame::new(frame::Body::Event(event))).await?;
+                    }
                 }
             }
             writer
@@ -615,7 +666,12 @@ impl Shared {
                     out = live_rx.recv() => match out {
                         Some(frame) => {
                             let skip = match &frame.body {
-                                Some(frame::Body::Event(e)) => e.seq <= sent_upto,
+                                Some(frame::Body::Event(e)) => {
+                                    e.seq <= sent_upto
+                                        || e.body.as_ref().and_then(feature::of_event).is_some_and(
+                                            |f| self.hub.feature_disabled(&device_id, f),
+                                        )
+                                }
                                 Some(frame::Body::Command(c)) => replayed.remove(&c.id),
                                 _ => false,
                             };
@@ -710,6 +766,16 @@ impl Shared {
             return Ok(());
         }
 
+        if let Some(name) = feature::of_tunnel(&open.kind)
+            && self.target_disabled(&open.target, name)?
+        {
+            return fail(
+                &mut send,
+                &open.kind,
+                &disabled_message(name, "l'appareil cible"),
+            )
+            .await;
+        }
         // Cible absente, ou connexion en train de se fermer (arrêt, perte de réseau).
         let Some(target) = self
             .hub
@@ -820,6 +886,15 @@ impl Shared {
                 self.ctx
                     .store
                     .set_device_status(device_id, &status.encode_to_vec())?;
+                self.broadcast_devices();
+            }
+            Some(frame::Body::SetFeatures(SetFeatures { disabled_features })) => {
+                let disabled = clean_features(&disabled_features);
+                self.ctx
+                    .store
+                    .set_device_features(device_id, None, &disabled)?;
+                self.hub
+                    .set_disabled(device_id, disabled.into_iter().collect());
                 self.broadcast_devices();
             }
             Some(frame::Body::RenameDevice(rename)) => {
@@ -937,6 +1012,15 @@ impl Shared {
         if !target_ok || command.target == command.origin {
             writer.send(&ack(false)).await?;
             writer.send(&fail("appareil cible inconnu")).await?;
+            return Ok(());
+        }
+        if let Some(name) = command.body.as_ref().and_then(feature::of_command)
+            && self.target_disabled(&command.target, name)?
+        {
+            writer.send(&ack(false)).await?;
+            writer
+                .send(&fail(&disabled_message(name, "l'appareil cible")))
+                .await?;
             return Ok(());
         }
         self.ctx.store.enqueue_command(&StoredCommand {
@@ -1142,6 +1226,20 @@ async fn maintenance_loop(shared: Arc<Shared>) {
             Err(e) => tracing::warn!("expiration des commandes : {e:#}"),
         }
     }
+}
+
+/// Noms de fonctions reçus d'un appareil : connus seulement, sans doublon.
+fn clean_features(names: &[String]) -> Vec<String> {
+    feature::ALL
+        .iter()
+        .filter(|f| names.iter().any(|n| n == *f))
+        .map(|f| (*f).to_owned())
+        .collect()
+}
+
+/// Message d'erreur pour une fonction coupée.
+pub fn disabled_message(name: &str, device: &str) -> String {
+    format!("« {} » est désactivé sur {device}", feature::label(name))
 }
 
 #[cfg(test)]

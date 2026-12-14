@@ -72,6 +72,42 @@ component DeviceCard inherits OutlinedCard {
             style: MaterialTypography.body_medium;
             color: MaterialPalette.on_surface_variant;
         }
+        if root.device.features_on != "" : HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: start;
+                Icon {
+                    width: 18px;
+                    source: AppIcons.sync;
+                    colorize: MaterialPalette.primary;
+                }
+            }
+            MaterialText {
+                horizontal_stretch: 1;
+                text: "Synchronise : " + root.device.features_on;
+                wrap: word_wrap;
+                style: MaterialTypography.body_medium;
+                color: MaterialPalette.on_surface_variant;
+            }
+        }
+        if root.device.features_off != "" : HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: start;
+                Icon {
+                    width: 18px;
+                    source: AppIcons.block;
+                    colorize: MaterialPalette.error;
+                }
+            }
+            MaterialText {
+                horizontal_stretch: 1;
+                text: "Coupé : " + root.device.features_off;
+                wrap: word_wrap;
+                style: MaterialTypography.body_medium;
+                color: MaterialPalette.on_surface_variant;
+            }
+        }
         if root.renaming : HorizontalLayout {
             spacing: 8px;
             name := TextField {

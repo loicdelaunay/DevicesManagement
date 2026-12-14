@@ -130,6 +130,28 @@ pub(super) async fn serve_incoming(inner: Arc<Inner>, mut send: SendStream, mut 
             Ok(Ok(Some(open))) => open,
             _ => return,
         };
+    // Fonction coupée sur cet appareil : refus explicite.
+    if let Some(name) = relais_proto::feature::of_tunnel(&open.kind)
+        && !inner.feature_enabled(name)
+    {
+        let reply = TunnelReply::failure(format!(
+            "« {} » est désactivé sur l'appareil cible",
+            relais_proto::feature::label(name)
+        ));
+        let _ = if open.kind == tunnel_kind::SCREEN {
+            write_message(
+                &mut send,
+                &TunnelMessage {
+                    body: Some(tunnel_message::Body::Reply(reply)),
+                },
+            )
+            .await
+        } else {
+            write_message(&mut send, &reply).await
+        };
+        let _ = send.finish();
+        return;
+    }
     if open.kind == tunnel_kind::SCREEN {
         serve_screen(inner, open, send, recv).await;
         return;

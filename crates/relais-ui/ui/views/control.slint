@@ -119,13 +119,13 @@ export component ControlView {
             vertical_stretch: 1;
             icon: AppIcons.screen_share;
             title: "Piloter le téléphone";
-            text: AppState.screen_status != "" ? AppState.screen_status : "Affichez l'écran du téléphone et contrôlez-le à la souris et au clavier. Le téléphone demande votre accord à chaque session ; le service d'accessibilité Relais doit être activé pour les gestes.";
+            text: !AppState.phone_remote_control ? "Le contrôle à distance est coupé sur le téléphone (Paramètres › Synchronisation de l'application du téléphone)." : AppState.screen_status != "" ? AppState.screen_status : "Affichez l'écran du téléphone et contrôlez-le à la souris et au clavier. Le téléphone demande votre accord à chaque session ; le service d'accessibilité Relais doit être activé pour les gestes.";
             HorizontalLayout {
                 alignment: center;
                 FilledButton {
                     text: "Démarrer";
                     icon: AppIcons.play_arrow;
-                    enabled: AppState.phone_id != "" && AppState.phone_online;
+                    enabled: AppState.phone_id != "" && AppState.phone_online && AppState.phone_remote_control;
                     clicked => {
                         AppState.screen_start();
                     }

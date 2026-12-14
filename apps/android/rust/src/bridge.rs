@@ -471,3 +471,42 @@ pub extern "system" fn Java_dev_relais_android_RelaisNative_uiResumed<'c>(
         })
         .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
 }
+
+/// `featureEnabled(name)` : fonction de synchronisation active ?
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_relais_android_RelaisNative_featureEnabled<'c>(
+    mut unowned: EnvUnowned<'c>,
+    _class: JClass<'c>,
+    name: JString<'c>,
+) -> jboolean {
+    unowned
+        .with_env(|env| -> JniResult<jboolean> {
+            let name = name.try_to_string(env)?;
+            Ok(to_jboolean(
+                core::get().is_none_or(|c| c.feature_enabled(&name)),
+            ))
+        })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}
+
+/// `setFeature(name, enabled)` : active ou coupe une fonction de synchronisation.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_relais_android_RelaisNative_setFeature<'c>(
+    mut unowned: EnvUnowned<'c>,
+    _class: JClass<'c>,
+    name: JString<'c>,
+    enabled: jboolean,
+) {
+    unowned
+        .with_env(|env| -> JniResult<()> {
+            let name = name.try_to_string(env)?;
+            if let Some(core) = core::get() {
+                log_err(
+                    "fonction de synchronisation",
+                    core.set_feature(&name, enabled == to_jboolean(true)),
+                );
+            }
+            Ok(())
+        })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}

@@ -26,6 +26,12 @@ fn targets(state: &State) -> Vec<TargetItem> {
         .devices
         .iter()
         .filter(|d| d.online && d.id != state.device_id)
+        // Fichiers coupés sur l'appareil, ou fonction inconnue de lui.
+        .filter(|d| {
+            let files = relais_proto::feature::FILES;
+            !d.disabled_features.iter().any(|f| f == files)
+                && (d.capabilities.is_empty() || d.capabilities.iter().any(|f| f == files))
+        })
         .collect();
     list.sort_by_key(|d| match DeviceKind::try_from(d.kind) {
         Ok(DeviceKind::Phone) => 0,

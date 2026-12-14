@@ -1,5 +1,14 @@
 // Données échangées entre le code Rust et l'interface.
 
+// Fonction de synchronisation de cet appareil (Paramètres › Synchronisation).
+export struct FeatureItem {
+    // notifications, messages, calls, files, remote_control, clipboard, status
+    id: string,
+    title: string,
+    description: string,
+    enabled: bool,
+}
+
 export struct DeviceItem {
     id: string,
     name: string,
@@ -15,6 +24,9 @@ export struct DeviceItem {
     // Lignes de détail (stockage, CPU, mémoire…).
     details: [string],
     last_seen: string,
+    // Fonctions synchronisées et fonctions coupées (vide : aucune / inconnues).
+    features_on: string,
+    features_off: string,
 }
 
 export struct NotificationItem {
@@ -160,6 +172,18 @@ export global AppState {
 
     // Presse-papiers partagé
     in-out property <bool> clipboard_sync;
+
+    // Fonctions de synchronisation de cet appareil.
+    in-out property <[FeatureItem]> sync_features;
+    in-out property <bool> feature_notifications: true;
+    in-out property <bool> feature_messages: true;
+    in-out property <bool> feature_calls: true;
+    in-out property <bool> feature_files: true;
+    in-out property <bool> feature_remote_control: true;
+    in-out property <bool> feature_clipboard: true;
+    // Contrôle à distance accepté par le téléphone (sinon coupé là-bas).
+    in-out property <bool> phone_remote_control: true;
+    callback set_feature(id: string, enabled: bool);
 
     // Notifications partagées (téléphone)
     in property <bool> notification_sharing_available;

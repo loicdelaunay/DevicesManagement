@@ -5,6 +5,7 @@
 //! affichés, actions de l'utilisateur, appairage. Ce qui dépend de la
 //! plateforme (notifications système, démarrage automatique…) passe par [`Hooks`].
 
+mod features;
 mod files;
 mod screen;
 mod sharing;
@@ -49,6 +50,11 @@ pub trait Hooks: Send + Sync + 'static {
     }
     /// Un appareil demande à celui-ci de sonner.
     fn ring(&self) {}
+    /// Fonctions que cet appareil sait faire (voir `relais_proto::feature`).
+    fn capabilities(&self) -> Vec<String> {
+        features::default_capabilities(self.device_kind())
+    }
+
     /// L'état de connexion a changé : "connected", "connecting", "offline", "revoked"
     /// (appelé sur le fil de l'interface, seulement lors d'un changement).
     fn connection_changed(&self, _state: &str) {}
@@ -240,6 +246,7 @@ pub fn bind(ui: &AppWindow, profile: Profile, runtime: Handle, hooks: Arc<dyn Ho
     state.set_can_pick_files(shared.hooks.can_pick_files());
     register_callbacks(ui, &shared);
     files::register(ui, &shared);
+    features::register(ui, &shared);
     screen::register(ui, &shared);
     sharing::register(ui, &shared);
     refresh_permissions(ui, &shared);
@@ -272,6 +279,7 @@ fn start_client(ui: &AppWindow, shared: &Arc<Shared>) {
         shared_dir,
         inbox_dir,
         low_power: shared.hooks.device_kind() == DeviceKind::Phone,
+        capabilities: shared.hooks.capabilities(),
     };
     let started = shared
         .hooks
@@ -384,6 +392,16 @@ fn handle_client_event(
             }
         }
         ClientEvent::Transfer(t) => files::on_transfer(shared, weak, t.clone()),
+        // Fonctions changées (y compris depuis le téléphone : tuile, notification).
+        ClientEvent::FeaturesChanged => {
+            let shared = shared.clone();
+            let weak = weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
+                    sharing::refresh(&ui, &shared);
+                }
+            });
+        }
         ClientEvent::Command(_) if shared.hooks.handles_commands() => {}
         ClientEvent::Command(cmd) => match &cmd.body {
             Some(command::Body::SetClipboard(c)) => {
@@ -521,6 +539,7 @@ fn initials(name: &str) -> String {
 }
 
 fn device_item(d: &DeviceInfo, self_id: &str) -> DeviceItem {
+    let (features_on, features_off) = features::device_summary(d);
     let mut details = Vec::new();
     let mut battery = -1;
     let mut charging = false;
@@ -571,6 +590,8 @@ fn device_item(d: &DeviceInfo, self_id: &str) -> DeviceItem {
         charging,
         details: model(details),
         last_seen: format_age(d.last_seen_ms).into(),
+        features_on: features_on.into(),
+        features_off: features_off.into(),
     }
 }
 
@@ -773,6 +794,8 @@ fn refresh(ui: &AppWindow, shared: &Arc<Shared>) {
     );
     drop(view);
     files::refresh_targets(ui, shared, &state);
+    drop(state);
+    features::refresh(ui, shared);
 }
 
 // ====================================================================== Actions

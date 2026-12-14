@@ -4,7 +4,7 @@ import {
 } from "@material";
 import { AppState } from "../state.slint";
 import { AppIcons } from "../icons.slint";
-import { PageHeader, VScroll } from "../widgets.slint";
+import { PageHeader, VScroll, Helpers } from "../widgets.slint";
 import { AboutSlint } from "std-widgets.slint";
 
 component SettingRow inherits HorizontalLayout {
@@ -80,6 +80,40 @@ export component SettingsView {
                 padding_right: AppState.mobile ? 16px : 24px;
                 padding_bottom: 24px;
                 spacing: 16px;
+
+                MaterialText {
+                    text: "Synchronisation";
+                    style: MaterialTypography.title_small;
+                    color: MaterialPalette.primary;
+                }
+                MaterialText {
+                    text: "Choisissez ce que cet appareil synchronise. Une fonction coupée n'est ni envoyée ni reçue ; réactivée, ce qui a été manqué est récupéré.";
+                    wrap: word_wrap;
+                    style: MaterialTypography.body_medium;
+                    color: MaterialPalette.on_surface_variant;
+                }
+                OutlinedCard {
+                    VerticalLayout {
+                        for f[i] in AppState.sync_features : VerticalLayout {
+                            if i > 0 : HorizontalDivider { }
+                            SettingRow {
+                                icon: Helpers.feature_icon(f.id);
+                                title: f.title;
+                                text: f.description;
+                                VerticalLayout {
+                                    alignment: center;
+                                    horizontal_stretch: 0;
+                                    Switch {
+                                        checked: f.enabled;
+                                        checked_state_changed(checked) => {
+                                            AppState.set_feature(f.id, checked);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 MaterialText {
                     text: "Apparence";
