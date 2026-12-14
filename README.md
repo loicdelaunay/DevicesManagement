@@ -178,7 +178,7 @@ Rien ne tourne en boucle : tout réagit aux événements (notification, SMS, app
   `relais-server-linux`) ou en local avec `deploy/package-server.sh`.
 
   ```bash
-  tar xzf relaisd-0.2.0-linux-x86_64.tar.gz && cd relaisd-0.2.0-linux-x86_64
+  tar xzf relaisd-0.3.0-linux-x86_64.tar.gz && cd relaisd-0.3.0-linux-x86_64
   ```
 
   ```bash
