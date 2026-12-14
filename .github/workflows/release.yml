@@ -177,7 +177,8 @@ jobs:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         if: env.HAS_KEYSTORE == 'true'
         run: |
-          echo "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/relais.jks"
+          # Espaces et fins de ligne Windows (secret collé ou envoyé depuis PowerShell) ignorés.
+          printf '%s' "$KEYSTORE" | tr -d ' \r\n' | base64 --decode > "$RUNNER_TEMP/relais.jks"
           echo "RELAIS_KEYSTORE_FILE=$RUNNER_TEMP/relais.jks" >> "$GITHUB_ENV"
       - name: APK de release
         working-directory: apps/android
