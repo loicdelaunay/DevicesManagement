@@ -53,6 +53,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\relais-desktop.exe"; Description: "Lancer Relais"; Flags: nowait postinstall skipifsilent
+; Mise à jour depuis l'application (installation silencieuse) : relance automatique.
+Filename: "{app}\relais-desktop.exe"; Flags: nowait; Check: WizardSilent
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/IM relais-desktop.exe /F"; Flags: runhidden; RunOnceId: "StopRelais"

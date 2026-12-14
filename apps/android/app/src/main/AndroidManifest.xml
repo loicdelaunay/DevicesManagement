@@ -29,6 +29,9 @@
     <!-- Noms des correspondants -->
     <uses-permission android:name="android.permission.READ_CONTACTS" />
 
+    <!-- Mises à jour de Relais depuis l'application (confirmation par Android) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <!-- Fichiers : parcourir le téléphone depuis un ordinateur (accordé dans les réglages) -->
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"

@@ -20,6 +20,7 @@ object Notifications {
     private const val ID_SCREEN_REQUEST = 3
     private const val ID_REMOTE_CONTROL = 4
     private const val ID_TRANSFER = 5
+    private const val ID_UPDATE = 6
 
     fun createChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java)
@@ -182,6 +183,19 @@ object Notifications {
         Intent(DownloadManager.ACTION_VIEW_DOWNLOADS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         PendingIntent.FLAG_IMMUTABLE,
     )
+
+    /** Mise à jour de Relais impossible (raison affichée). */
+    fun updateFailed(context: Context, reason: String) {
+        val notification = Notification.Builder(context, CHANNEL_ALERTS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(context.getString(R.string.update_failed_title))
+            .setContentText(reason)
+            .setStyle(Notification.BigTextStyle().bigText(reason))
+            .setContentIntent(openApp(context))
+            .setAutoCancel(true)
+            .build()
+        notify(context, ID_UPDATE, notification)
+    }
 
     /** Fichier reçu d'un ordinateur. */
     fun fileReceived(context: Context, name: String, from: String) {

@@ -9,6 +9,7 @@ mod features;
 mod files;
 mod screen;
 mod sharing;
+mod updates;
 
 pub use sharing::{NotificationSharing, SharedApp};
 
@@ -50,6 +51,28 @@ pub trait Hooks: Send + Sync + 'static {
     }
     /// Un appareil demande à celui-ci de sonner.
     fn ring(&self) {}
+    /// Fichier publié à télécharger pour mettre à jour cette application vers
+    /// `version` (`None` : pas d'installation automatique, la page de la
+    /// version est ouverte à la place).
+    fn update_asset(&self, _version: &str) -> Option<String> {
+        None
+    }
+
+    /// Dossier de téléchargement des mises à jour.
+    fn update_dir(&self) -> PathBuf {
+        std::env::temp_dir().join("relais-update")
+    }
+
+    /// Installe la mise à jour téléchargée (l'application peut se fermer).
+    fn install_update(&self, _file: &std::path::Path) -> Result<()> {
+        anyhow::bail!("installation automatique indisponible sur cet appareil")
+    }
+
+    /// Ouvre une page web (notes et téléchargements d'une version).
+    fn open_url(&self, _url: &str) -> Result<()> {
+        anyhow::bail!("navigateur indisponible")
+    }
+
     /// Fonctions que cet appareil sait faire (voir `relais_proto::feature`).
     fn capabilities(&self) -> Vec<String> {
         features::default_capabilities(self.device_kind())
@@ -198,6 +221,8 @@ struct ViewState {
     clipboard_last: Option<String>,
     /// Filtre de recherche des applications partagées.
     app_filter: String,
+    /// Dernière version trouvée par une vérification manuelle.
+    checked_latest: Option<updates::Latest>,
 }
 
 struct Shared {
@@ -247,6 +272,7 @@ pub fn bind(ui: &AppWindow, profile: Profile, runtime: Handle, hooks: Arc<dyn Ho
     register_callbacks(ui, &shared);
     files::register(ui, &shared);
     features::register(ui, &shared);
+    updates::register(ui, &shared);
     screen::register(ui, &shared);
     sharing::register(ui, &shared);
     refresh_permissions(ui, &shared);
@@ -796,6 +822,7 @@ fn refresh(ui: &AppWindow, shared: &Arc<Shared>) {
     files::refresh_targets(ui, shared, &state);
     drop(state);
     features::refresh(ui, shared);
+    updates::refresh(ui, shared);
 }
 
 // ====================================================================== Actions

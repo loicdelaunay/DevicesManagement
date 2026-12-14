@@ -174,6 +174,8 @@ struct Inner {
 /// Ce que le serveur annonce de lui-même à la connexion.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ServerInfo {
+    /// `true` une fois que le serveur a répondu (sinon rien n'est encore connu).
+    pub reported: bool,
     /// Version du serveur (vide : antérieure à 0.3.0).
     pub version: String,
     /// Dernière version publiée de Relais (vide : inconnue).
@@ -232,6 +234,7 @@ impl Inner {
     /// Mémorise ce que le serveur annonce ; prévient l'interface si cela change.
     fn set_server_info(&self, version: String, update: UpdateInfo) {
         let info = ServerInfo {
+            reported: true,
             version,
             latest_version: update.version,
             release_page: update.release_page,

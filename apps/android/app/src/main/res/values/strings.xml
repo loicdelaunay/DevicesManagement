@@ -85,4 +85,8 @@
         <item quantity="other">%1$d fichiers envoyés à %2$s</item>
         <item quantity="many">%1$d fichiers envoyés à %2$s</item>
     </plurals>
+    <string name="update_failed_title">Mise à jour de Relais impossible</string>
+    <string name="update_missing">Fichier de mise à jour introuvable : relancez la mise à jour.</string>
+    <string name="update_allow_installs">Autorisez Relais à installer des applications (écran ouvert), puis relancez la mise à jour.</string>
+    <string name="update_signature">La nouvelle version n\'est pas signée avec la même clé que celle installée : désinstallez Relais puis installez la nouvelle version.</string>
 </resources>

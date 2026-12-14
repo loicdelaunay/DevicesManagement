@@ -1,6 +1,6 @@
 import {
     MaterialPalette, MaterialTypography, MaterialText, Icon, OutlinedCard, Switch,
-    SegmentedButton, TextButton, HorizontalDivider,
+    SegmentedButton, TextButton, HorizontalDivider, TonalButton, LinearProgressIndicator,
 } from "@material";
 import { AppState } from "../state.slint";
 import { AppIcons } from "../icons.slint";
@@ -329,6 +329,74 @@ export component SettingsView {
                                         root.confirm_unpair = !root.confirm_unpair;
                                     }
                                 }
+                            }
+                        }
+                    }
+                }
+
+                MaterialText {
+                    text: "Mises à jour";
+                    style: MaterialTypography.title_small;
+                    color: MaterialPalette.primary;
+                }
+                OutlinedCard {
+                    VerticalLayout {
+                        SettingRow {
+                            icon: AppIcons.sync;
+                            title: AppState.update_version != "" ? "Relais " + AppState.update_version + " est disponible" : "Versions";
+                            text: "Cette application : " + AppState.version + " · serveur : " + (AppState.server_version != "" ? AppState.server_version : "?") + (AppState.latest_version != "" ? " · dernière publiée : " + AppState.latest_version : "") + ". Le serveur se met à jour automatiquement ; chaque appareil propose sa propre mise à jour.";
+                            if !AppState.mobile : VerticalLayout {
+                                alignment: center;
+                                horizontal_stretch: 0;
+                                spacing: 4px;
+                                if AppState.update_version != "" && !AppState.update_busy : TonalButton {
+                                    text: AppState.can_self_update ? "Mettre à jour" : "Télécharger";
+                                    clicked => {
+                                        AppState.start_update();
+                                    }
+                                }
+                                TextButton {
+                                    text: "Rechercher";
+                                    enabled: !AppState.update_busy;
+                                    clicked => {
+                                        AppState.check_updates();
+                                    }
+                                }
+                            }
+                        }
+                        if AppState.mobile : BelowRow {
+                            spacing: 8px;
+                            if AppState.update_version != "" && !AppState.update_busy : TonalButton {
+                                text: AppState.can_self_update ? "Mettre à jour" : "Télécharger";
+                                clicked => {
+                                    AppState.start_update();
+                                }
+                            }
+                            TextButton {
+                                text: "Rechercher";
+                                enabled: !AppState.update_busy;
+                                clicked => {
+                                    AppState.check_updates();
+                                }
+                            }
+                        }
+                        if AppState.update_busy : HorizontalLayout {
+                            padding_left: 16px;
+                            padding_right: 16px;
+                            padding_bottom: 12px;
+                            LinearProgressIndicator {
+                                progress: AppState.update_progress;
+                            }
+                        }
+                        if AppState.update_status != "" : HorizontalLayout {
+                            padding_left: 16px;
+                            padding_right: 16px;
+                            padding_bottom: 12px;
+                            MaterialText {
+                                text: AppState.update_status;
+                                wrap: word_wrap;
+                                style: MaterialTypography.body_small;
+                                color: MaterialPalette.on_surface_variant;
                             }
                         }
                     }

@@ -157,6 +157,29 @@ impl Hooks for AndroidHooks {
         Ok(())
     }
 
+    fn update_asset(&self, version: &str) -> Option<String> {
+        Some(relais_update::assets::android_apk(version))
+    }
+
+    fn update_dir(&self) -> PathBuf {
+        bridge::query("cache_dir", "")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir)
+            .join("updates")
+    }
+
+    /// Installation par PackageInstaller (Kotlin) : Android demande confirmation.
+    fn install_update(&self, file: &std::path::Path) -> Result<()> {
+        let data = json!({ "path": file.to_string_lossy() }).to_string();
+        bridge::upcall("onEvent", &["install_update", &data]);
+        Ok(())
+    }
+
+    fn open_url(&self, url: &str) -> Result<()> {
+        bridge::upcall("onEvent", &["open_url", &json!({ "url": url }).to_string()]);
+        Ok(())
+    }
+
     fn notification_sharing(&self) -> Option<NotificationSharing> {
         parse_sharing(&bridge::query("notification_sharing", "")?)
     }

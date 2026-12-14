@@ -1,0 +1,15 @@
+# Installation des mises à jour du serveur Relais (root : remplace le binaire ou
+# installe le paquet, puis redémarre relaisd). Déclenché par relaisd-update.path
+# (demande du serveur) et relaisd-update.timer (vérification quotidienne).
+# Ne fait rien si « auto_update = false » dans config.toml.
+
+[Unit]
+Description=Relais : installation des mises à jour du serveur
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=RELAIS_DATA_DIR=/var/lib/relais
+ExecStart=/usr/bin/relaisd update --auto
+PrivateTmp=yes

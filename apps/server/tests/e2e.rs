@@ -631,6 +631,11 @@ async fn features_can_be_turned_off_per_device() {
     wait_connected(&phone, &mut phone_rx).await;
     wait_connected(&desktop, &mut desktop_rx).await;
 
+    // Le serveur annonce sa version (comparée à celle de l'application).
+    let info = desktop.server_info();
+    assert!(info.reported);
+    assert_eq!(info.version, relais_server::version());
+
     // Capacités annoncées et vues par les autres appareils (liste mise à jour
     // quand le téléphone se connecte).
     let has_caps = |c: &Client| {

@@ -18,3 +18,11 @@ command_ttl_hours = 24
 
 # Durée de validité d'un lien d'appairage, en minutes.
 pairing_ttl_minutes = 10
+
+# Mises à jour : le serveur vérifie la dernière version publiée, la signale aux
+# appareils (qui proposent leur propre mise à jour) et s'installe lui-même
+# (service relaisd-update). Réseau isolé : update_check = false.
+update_check = true
+auto_update = true
+update_check_hours = 12
+update_url = "https://api.github.com/repos/loicdelaunay/DevicesManagement/releases/latest"

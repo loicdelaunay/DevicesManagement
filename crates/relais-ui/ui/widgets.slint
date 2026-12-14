@@ -2,9 +2,10 @@
 
 import {
     MaterialPalette, MaterialTypography, MaterialStyleMetrics, MaterialText, Icon, ScrollView,
-    TonalButton,
+    TonalButton, LinearProgressIndicator,
 } from "@material";
 import { AppIcons } from "icons.slint";
+import { AppState } from "state.slint";
 
 // Défilement vertical uniquement : le contenu prend exactement la largeur visible
 // (jamais de défilement horizontal, notamment sur téléphone).
@@ -273,6 +274,57 @@ export component FeatureOff inherits VerticalLayout {
             clicked => {
                 root.enable();
             }
+        }
+    }
+}
+
+// Bannière de version : serveur et application différents, ou mise à jour disponible.
+export component VersionBanner inherits Rectangle {
+    // Serveur plus ancien : rien à faire ici (le serveur se met à jour de son côté).
+    property <bool> show_action: AppState.version_warning == "" || AppState.version_warning_app_old;
+    background: AppState.version_warning != "" && !AppState.version_warning_app_old ? MaterialPalette.error_container : MaterialPalette.secondary_container;
+    border_radius: 12px;
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 12px;
+            VerticalLayout {
+                alignment: center;
+                Icon {
+                    width: 22px;
+                    source: AppIcons.sync;
+                    colorize: MaterialPalette.on_secondary_container;
+                }
+            }
+            MaterialText {
+                horizontal_stretch: 1;
+                vertical_alignment: center;
+                text: AppState.version_warning != "" ? AppState.version_warning : "Relais " + AppState.update_version + " est disponible (cette application : " + AppState.version + ").";
+                wrap: word_wrap;
+                style: MaterialTypography.body_medium;
+                color: MaterialPalette.on_secondary_container;
+            }
+            if root.show_action && !AppState.update_busy : VerticalLayout {
+                alignment: center;
+                TonalButton {
+                    text: AppState.can_self_update ? "Mettre à jour" : "Télécharger";
+                    icon: AppIcons.download;
+                    clicked => {
+                        AppState.start_update();
+                    }
+                }
+            }
+        }
+        if AppState.update_busy : LinearProgressIndicator {
+            progress: AppState.update_progress;
+        }
+        if AppState.update_status != "" && (AppState.update_busy || AppState.update_status != "") : MaterialText {
+            text: AppState.update_status;
+            wrap: word_wrap;
+            style: MaterialTypography.body_small;
+            color: MaterialPalette.on_secondary_container;
         }
     }
 }

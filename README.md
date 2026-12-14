@@ -29,6 +29,8 @@ notifications, SMS, appels, fichiers et prise de contrôle du téléphone depuis
 | Fichiers : parcourir, télécharger et envoyer entre appareils (téléphone, PC, serveur), « Partager » → Relais sur Android | ✅ fait, testé de bout en bout (PC et serveur) ; Android à valider sur téléphone |
 | Contrôle à distance : écran du téléphone sur le PC, gestes, touches Retour/Accueil/Récents, saisie de texte | ✅ fait, testé de bout en bout avec un téléphone simulé ; Android à valider sur téléphone |
 | Presse-papiers partagé (ordinateurs automatiquement, téléphone par bouton ou « Partager ») | ✅ fait |
+| Fonctions de synchronisation activables sur chaque appareil (notifications, messages, appels, fichiers, contrôle, presse-papiers, état), capacités affichées | ✅ fait, testé de bout en bout |
+| Mises à jour : serveur automatique, proposition dans les applications, alerte de versions différentes | ✅ fait (serveur et application Linux testés avec une fausse publication ; Windows, macOS et Android à valider) |
 | Application Linux (archive et .deb) | ✅ fait |
 | Publication automatique (release.yml) | ✅ fait (v0.1.0 publiée) |
 | Audio des appels sur le PC (Bluetooth HFP), mode ADB, chiffrement de bout en bout | ⏳ hors V1 (voir le plan) |
@@ -122,6 +124,34 @@ Installation : `adb install -r app-debug.apk`, ou copie du fichier sur le télé
 - **Presse-papiers** : Paramètres › Presse-papiers. Ordinateurs : copie automatique entre eux (et vers le
   téléphone). Téléphone : bouton « Envoyer » (Android ne laisse lire le presse-papiers qu'à l'application
   au premier plan).
+
+## Synchronisation : choisir quoi synchroniser
+
+Chaque appareil a ses propres interrupteurs (Paramètres › Synchronisation) : notifications, messages,
+appels, fichiers, contrôle à distance, presse-papiers et état de l'appareil (batterie, réseau, stockage).
+Une fonction coupée n'est ni envoyée ni reçue par cet appareil : le serveur ne lui transmet plus ses
+données, les commandes et demandes la concernant sont refusées. Réactivée, ce qui a été manqué est
+récupéré. La page Appareils indique pour chacun ce qu'il synchronise et ce qui est coupé.
+En ligne de commande : `relais features --off messages --on files`.
+
+## Mises à jour
+
+- **Serveur** : il vérifie la dernière version publiée toutes les 12 h, la signale aux appareils et
+  s'installe lui-même : `install.sh` et le paquet `.deb` mettent en place le service `relaisd-update`
+  (root), déclenché par le serveur et vérifié chaque jour. Le fichier est vérifié avec `SHA256SUMS`
+  avant installation, puis le service redémarre. Docker : notification avec la commande
+  `docker compose pull && docker compose up -d`. Réglages dans `config.toml` : `auto_update`,
+  `update_check`, `update_check_hours`. À la main : `sudo relaisd update` (`--check` pour vérifier).
+- **Applications** : une bannière propose la nouvelle version, aussi dans Paramètres › Mises à jour
+  (bouton « Rechercher »). Le fichier est téléchargé et vérifié, puis installé : installateur
+  silencieux sur Windows, remplacement de l'application sur macOS, du binaire ou du paquet (via
+  `pkexec`) sur Linux, confirmation Android sur le téléphone (autoriser une fois Relais à installer des
+  applications). Version portable Windows : la page de la version s'ouvre.
+- **Versions différentes** : à la connexion, l'application compare sa version à celle du serveur.
+  Serveur plus ancien : « mettez le serveur à jour ». Serveur plus récent : « mettez l'application à
+  jour », avec le bouton correspondant.
+- **Android** : une mise à jour ne s'installe que si l'APK est signé avec la même clé. Configurez la
+  clé de signature (secrets ci-dessous) avant de compter sur les mises à jour automatiques.
 
 ## Consommation au repos
 

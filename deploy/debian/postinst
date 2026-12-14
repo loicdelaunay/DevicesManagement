@@ -16,5 +16,7 @@ if [ "$1" = "configure" ]; then
     else
         systemctl try-restart relaisd >/dev/null 2>&1 || true
     fi
+    # Mises à jour automatiques (désactivables : auto_update = false dans config.toml).
+    systemctl enable --now relaisd-update.path relaisd-update.timer >/dev/null 2>&1 || true
 fi
 #DEBHELPER#

@@ -185,6 +185,24 @@ export global AppState {
     in-out property <bool> phone_remote_control: true;
     callback set_feature(id: string, enabled: bool);
 
+    // Versions et mises à jour.
+    in-out property <string> server_version;
+    in-out property <string> latest_version;
+    // Version publiée plus récente que l'application (vide : à jour ou inconnue).
+    in-out property <string> update_version;
+    // Version différente entre l'application et le serveur (vide : identiques).
+    in-out property <string> version_warning;
+    // C'est l'application qui est en retard (bouton « Mettre à jour »).
+    in-out property <bool> version_warning_app_old;
+    // La mise à jour s'installe depuis l'application (sinon : page de téléchargement).
+    in-out property <bool> can_self_update;
+    in-out property <string> update_status;
+    in-out property <float> update_progress;
+    in-out property <bool> update_busy;
+    callback check_updates();
+    callback start_update();
+    callback open_release_page();
+
     // Notifications partagées (téléphone)
     in property <bool> notification_sharing_available;
     in-out property <bool> notification_sharing: true;

@@ -12,6 +12,7 @@
 
 pub mod config;
 pub mod hub;
+pub mod update;
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -68,6 +69,10 @@ pub fn init(paths: &Paths, options: InitOptions) -> Result<Config> {
         retention_days: 90,
         command_ttl_hours: 24,
         pairing_ttl_minutes: 10,
+        update_check: true,
+        auto_update: true,
+        update_check_hours: 12,
+        update_url: relais_update::DEFAULT_API.to_owned(),
     };
     if config.public_addresses.is_empty() {
         bail!("au moins une adresse publique est requise");
@@ -216,6 +221,7 @@ pub fn start(ctx: ServerContext) -> Result<RunningServer> {
         pair_failures: Mutex::new(HashMap::new()),
         metrics: Mutex::new(Metrics::new(&ctx.paths.data_dir)),
         update: Mutex::new(UpdateInfo::default()),
+        announced: Mutex::new(None),
         ctx,
     });
 
@@ -239,6 +245,7 @@ pub fn start(ctx: ServerContext) -> Result<RunningServer> {
     };
     let metrics = tokio::spawn(metrics_loop(shared.clone()));
     let maintenance = tokio::spawn(maintenance_loop(shared.clone()));
+    let updates = tokio::spawn(update_loop(shared.clone()));
     tracing::info!(
         "serveur « {} » à l'écoute sur {local_addr} (identifiant {})",
         shared.ctx.config.name,
@@ -248,7 +255,7 @@ pub fn start(ctx: ServerContext) -> Result<RunningServer> {
         local_addr,
         shared,
         endpoint,
-        tasks: vec![accept, metrics, maintenance],
+        tasks: vec![accept, metrics, maintenance, updates],
     })
 }
 
@@ -267,6 +274,8 @@ struct Shared {
     metrics: Mutex<Metrics>,
     /// Dernière version publiée connue (vide tant qu'elle n'a pas été vérifiée).
     update: Mutex<UpdateInfo>,
+    /// Version plus récente déjà signalée (une seule notification par version).
+    announced: Mutex<Option<String>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -1191,6 +1200,132 @@ async fn metrics_loop(shared: Arc<Shared>) {
         if publish && !shared.hub.is_empty() {
             shared.broadcast_devices();
         }
+    }
+}
+
+/// Vérifie régulièrement la dernière version publiée : la diffuse aux appareils
+/// et, si `auto_update` est activé, fait installer celle du serveur.
+async fn update_loop(shared: Arc<Shared>) {
+    let config = &shared.ctx.config;
+    if !config.update_check {
+        return;
+    }
+    let period = Duration::from_secs(u64::from(config.update_check_hours.max(1)) * 3600);
+    // Première vérification peu après le démarrage (RELAIS_UPDATE_FIRST_CHECK_SECS
+    // pour les essais), puis à intervalle régulier.
+    let first = std::env::var("RELAIS_UPDATE_FIRST_CHECK_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(60);
+    tokio::time::sleep(Duration::from_secs(first)).await;
+    loop {
+        check_for_update(&shared).await;
+        tokio::time::sleep(period).await;
+    }
+}
+
+async fn check_for_update(shared: &Arc<Shared>) {
+    let url = shared.ctx.config.update_url.clone();
+    let release = match tokio::task::spawn_blocking(move || relais_update::fetch_latest(&url)).await
+    {
+        Ok(Ok(release)) => release,
+        Ok(Err(e)) => {
+            tracing::info!("vérification des mises à jour impossible : {e:#}");
+            return;
+        }
+        Err(_) => return,
+    };
+    let info = UpdateInfo {
+        version: release.version.clone(),
+        release_page: release.page.clone(),
+        download_base: release.download_base(),
+    };
+    let changed = {
+        let mut current = lock(&shared.update);
+        let changed = *current != info;
+        *current = info.clone();
+        changed
+    };
+    if changed {
+        // Les appareils comparent avec leur propre version et proposent la mise à jour.
+        shared
+            .hub
+            .broadcast(&Frame::new(frame::Body::UpdateInfo(info)), None);
+    }
+    if !relais_update::is_newer(&release.version, version()) {
+        return;
+    }
+    let first_time =
+        lock(&shared.announced).replace(release.version.clone()) != Some(release.version.clone());
+    if !first_time {
+        return;
+    }
+    tracing::info!("nouvelle version disponible : {}", release.version);
+    request_server_update(shared, release).await;
+}
+
+/// Installe (ou fait installer) la nouvelle version du serveur, selon son installation.
+async fn request_server_update(shared: &Arc<Shared>, release: relais_update::Release) {
+    let v = release.version.clone();
+    let notify = |text: &str| {
+        shared.notify(
+            "server:update",
+            &format!("Relais {v} est disponible pour le serveur"),
+            text,
+        )
+    };
+    let kind = match update::install_kind() {
+        Ok(kind) => kind,
+        Err(e) => {
+            notify(&format!(
+                "Mise à jour à faire à la main : relaisd update ({e:#})."
+            ));
+            return;
+        }
+    };
+    if !shared.ctx.config.auto_update {
+        notify("Installez-la avec « sudo relaisd update » (mise à jour automatique désactivée).");
+        return;
+    }
+    match kind {
+        update::InstallKind::Docker => {
+            notify("Mettez l'image à jour : docker compose pull && docker compose up -d.")
+        }
+        _ if update::systemd_updater_installed() => {
+            // Le service root relaisd-update surveille ce fichier et installe la version.
+            let request = shared.ctx.paths.data_dir.join(update::REQUEST_FILE);
+            match std::fs::write(&request, format!("{v}\n")) {
+                Ok(()) => notify("Installation automatique en cours ; le serveur redémarrera."),
+                Err(e) => notify(&format!(
+                    "Demande d'installation impossible ({e}) : relaisd update."
+                )),
+            }
+        }
+        update::InstallKind::Binary(exe) if update::can_replace(&exe) => {
+            notify("Installation automatique en cours ; le serveur redémarrera.");
+            let staged = exe.clone();
+            let installed = tokio::task::spawn_blocking(move || {
+                update::install(
+                    &release,
+                    &update::InstallKind::Binary(staged),
+                    &mut |line| tracing::info!("{line}"),
+                )
+            })
+            .await;
+            match installed {
+                Ok(Ok(())) => {
+                    tracing::info!("redémarrage sur la version {v}");
+                    shared.hub.close_all("mise a jour du serveur");
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    if let Err(e) = update::reexec(&exe) {
+                        tracing::error!("{e:#}");
+                    }
+                }
+                Ok(Err(e)) => notify(&format!("Échec de l'installation : {e:#}.")),
+                Err(_) => {}
+            }
+        }
+        _ => notify("Installez-la avec « sudo relaisd update »."),
     }
 }
 

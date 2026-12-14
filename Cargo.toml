@@ -8,6 +8,7 @@ members = [
     "crates/relais-core",
     "crates/relais-ui",
     "crates/relais-files",
+    "crates/relais-update",
     "apps/server",
     "apps/cli",
     "apps/desktop",
@@ -21,6 +22,7 @@ default-members = [
     "crates/relais-net",
     "crates/relais-core",
     "crates/relais-files",
+    "crates/relais-update",
     "apps/server",
     "apps/cli",
 ]
@@ -40,6 +42,7 @@ relais-net = { path = "crates/relais-net" }
 relais-core = { path = "crates/relais-core" }
 relais-ui = { path = "crates/relais-ui" }
 relais-files = { path = "crates/relais-files" }
+relais-update = { path = "crates/relais-update" }
 
 anyhow = "1"
 thiserror = "2"
@@ -68,6 +71,10 @@ url = "2"
 qrcode = { version = "0.14", default-features = false }
 sysinfo = { version = "0.40", default-features = false, features = ["system", "disk"] }
 slint = { version = "1.19", default-features = false }
+# Client HTTPS des mises à jour : rustls avec ring (comme QUIC) et racines Mozilla intégrées.
+ureq = { version = "3.6", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots", "json"] }
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
 slint-build = "1.19"
 notify-rust = "4"
 auto-launch = "0.6"

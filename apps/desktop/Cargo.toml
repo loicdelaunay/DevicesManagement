@@ -32,6 +32,7 @@ notify-rust.workspace = true
 auto-launch.workspace = true
 single-instance.workspace = true
 arboard.workspace = true
+relais-update.workspace = true
 rfd.workspace = true
 
 # Linux (D-Bus : icône de notification, accessibilité) : blocking 1.7 garde un fil

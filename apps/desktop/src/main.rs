@@ -15,6 +15,8 @@ use anyhow::{Context, Result};
 use relais_core::Profile;
 use relais_proto::DeviceKind;
 use relais_ui::{AppState, AppWindow, Hooks};
+
+mod update;
 use slint::ComponentHandle;
 
 slint::include_modules!();
@@ -90,6 +92,18 @@ impl Hooks for DesktopHooks {
 
     fn device_kind(&self) -> DeviceKind {
         DeviceKind::Desktop
+    }
+
+    fn update_asset(&self, version: &str) -> Option<String> {
+        update::asset(version)
+    }
+
+    fn install_update(&self, file: &std::path::Path) -> Result<()> {
+        update::install(file)
+    }
+
+    fn open_url(&self, url: &str) -> Result<()> {
+        update::open_url(url)
     }
 
     fn connection_changed(&self, state: &str) {

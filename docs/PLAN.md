@@ -191,6 +191,8 @@ Ce que je peux valider ici (conteneur Linux) : cœur, serveur, tests d'intégrat
 | Notifications partagées | ✅ choix par application, interrupteur général, tout activer / tout désactiver, tuile des réglages rapides, pause depuis la notification |
 | Consommation au repos | ✅ audit et corrections : plus de diffusion périodique du serveur, keep-alive uniquement côté client (20 s / 45 s téléphone), aucune minuterie ni redessin d'interface au repos |
 | 9 — Options | ✅ presse-papiers, application Linux. ⏳ hors V1 : audio des appels (HFP), mode ADB, chiffrement de bout en bout |
+| Synchronisation par appareil | ✅ interrupteur par fonction sur chaque appareil, capacités annoncées ; filtrage par le serveur, refus côté client, rattrapage à la réactivation |
+| Mises à jour | ✅ serveur : vérification, diffusion aux appareils, auto-installation (service systemd root, `.deb` ou binaire, Docker par image) ; applications : bannière, téléchargement vérifié SHA-256, installation par plateforme ; alerte de versions différentes. À ajouter : signature des publications (clé dédiée) en plus de l'empreinte |
 
 ## 9. CI/CD
 

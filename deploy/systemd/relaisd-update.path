@@ -1,0 +1,10 @@
+# Le serveur écrit ce fichier quand une nouvelle version est publiée.
+[Unit]
+Description=Relais : mise à jour demandée par le serveur
+
+[Path]
+PathChanged=/var/lib/relais/update-request
+Unit=relaisd-update.service
+
+[Install]
+WantedBy=paths.target

@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 relais-core.workspace = true
+relais-update.workspace = true
 relais-crypto.workspace = true
 relais-proto.workspace = true
 slint = { workspace = true, features = ["std", "compat-1-2", "renderer-software"] }

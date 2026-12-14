@@ -60,6 +60,16 @@ enum Commands {
     Revoke { device_id: String },
     /// Affiche la configuration et l'état du serveur.
     Status,
+    /// Installe la dernière version publiée du serveur (droits administrateur
+    /// pour une installation système), puis redémarre le service.
+    Update {
+        /// Affiche seulement les versions, sans rien installer.
+        #[arg(long)]
+        check: bool,
+        /// Mode automatique (service relaisd-update) : rien si `auto_update = false`.
+        #[arg(long)]
+        auto: bool,
+    },
 }
 
 fn main() -> Result<()> {
@@ -71,7 +81,10 @@ fn main() -> Result<()> {
         .init();
     let cli = Cli::parse();
     let paths = Paths::new(&cli.data_dir);
-    check_owner(&paths)?;
+    // La mise à jour s'exécute en root et ne crée aucun fichier de données.
+    if !matches!(cli.command, Commands::Update { .. }) {
+        check_owner(&paths)?;
+    }
 
     match cli.command {
         Commands::Init {
@@ -192,6 +205,7 @@ fn main() -> Result<()> {
             }
             println!("Appareil révoqué (déconnecté sous 30 secondes si le serveur tourne).");
         }
+        Commands::Update { check, auto } => run_update(&paths, check, auto)?,
         Commands::Status => {
             let ctx = ServerContext::load(paths.clone())?;
             println!("Relais {}", relais_server::version());
@@ -234,6 +248,49 @@ fn main() -> Result<()> {
 /// Refuse de travailler en root sur un dossier appartenant à un autre utilisateur
 /// (typiquement « relais ») : les fichiers créés appartiendraient à root et le
 /// service ne pourrait plus écrire dans sa base.
+/// `relaisd update` : vérifie, télécharge, vérifie l'empreinte, installe, redémarre.
+fn run_update(paths: &Paths, check: bool, auto: bool) -> Result<()> {
+    use relais_server::update;
+
+    let request = paths.data_dir.join(update::REQUEST_FILE);
+    let config = config::Config::load(&paths.config())?;
+    if auto && !config.auto_update {
+        println!("Mise à jour automatique désactivée (auto_update = false).");
+        let _ = std::fs::remove_file(&request);
+        return Ok(());
+    }
+    let current = relais_server::version();
+    let release = relais_update::fetch_latest(&config.update_url)?;
+    println!("Version installée : {current}");
+    println!("Dernière version  : {} ({})", release.version, release.page);
+    if !relais_update::is_newer(&release.version, current) {
+        println!("Le serveur est à jour.");
+        let _ = std::fs::remove_file(&request);
+        return Ok(());
+    }
+    if check {
+        println!("Mise à jour disponible : relancez sans --check pour l'installer.");
+        return Ok(());
+    }
+    let kind = update::install_kind()?;
+    if let update::InstallKind::Binary(exe) = &kind
+        && !update::can_replace(exe)
+    {
+        bail!(
+            "impossible de remplacer {} : relancez avec les droits administrateur (sudo relaisd update)",
+            exe.display()
+        );
+    }
+    update::install(&release, &kind, &mut |line| println!("{line}"))?;
+    let _ = std::fs::remove_file(&request);
+    if update::restart_systemd_service() {
+        println!("Service relaisd redémarré.");
+    } else {
+        println!("Redémarrez le serveur pour utiliser la nouvelle version.");
+    }
+    Ok(())
+}
+
 fn check_owner(paths: &Paths) -> Result<()> {
     #[cfg(target_os = "linux")]
     {

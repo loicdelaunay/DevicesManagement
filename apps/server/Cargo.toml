@@ -21,6 +21,7 @@ relais-crypto.workspace = true
 relais-store.workspace = true
 relais-net.workspace = true
 relais-files.workspace = true
+relais-update.workspace = true
 prost.workspace = true
 tokio.workspace = true
 anyhow.workspace = true
@@ -45,6 +46,9 @@ extended-description = "Hub de synchronisation, historique et autorité d'appair
 assets = [
     ["target/release/relaisd", "usr/bin/", "755"],
     ["../../deploy/systemd/relaisd.service", "lib/systemd/system/", "644"],
+    ["../../deploy/systemd/relaisd-update.service", "lib/systemd/system/", "644"],
+    ["../../deploy/systemd/relaisd-update.path", "lib/systemd/system/", "644"],
+    ["../../deploy/systemd/relaisd-update.timer", "lib/systemd/system/", "644"],
     ["../../deploy/config.example.toml", "usr/share/doc/relais-server/", "644"],
 ]
 maintainer-scripts = "../../deploy/debian/"

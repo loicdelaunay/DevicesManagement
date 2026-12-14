@@ -26,7 +26,9 @@ for spec in x86_64-unknown-linux-musl:x86_64 aarch64-unknown-linux-musl:aarch64;
     mkdir -p "$stage"
     install -m 755 "target/$target/release/relaisd" "$stage/relaisd"
     install -m 755 deploy/install.sh "$stage/install.sh"
-    install -m 644 deploy/systemd/relaisd.service deploy/config.example.toml "$stage/"
+    install -m 644 deploy/systemd/relaisd.service deploy/systemd/relaisd-update.service \
+        deploy/systemd/relaisd-update.path deploy/systemd/relaisd-update.timer \
+        deploy/config.example.toml "$stage/"
     install -m 644 LICENSE-MIT LICENSE-APACHE "$stage/"
     cat > "$stage/LISEZMOI.txt" <<TXT
 Relais $VERSION — serveur autonome pour Linux ($arch, binaire statique)

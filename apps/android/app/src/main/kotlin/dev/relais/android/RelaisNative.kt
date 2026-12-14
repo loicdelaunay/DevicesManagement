@@ -100,6 +100,13 @@ object RelaisNative {
                 "screen_stopped" -> ScreenShare.onStopped(JSONObject(json).getString("sessionId"))
                 "file_received" -> Files.onReceived(app, json)
                 "features_changed" -> NotificationFilter.onFeaturesChanged(app)
+                "install_update" -> Updater.install(app, JSONObject(json).getString("path"))
+                "open_url" -> runCatching {
+                    app.startActivity(
+                        android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(JSONObject(json).getString("url")))
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                    )
+                }
                 "set_clipboard" -> Clipboard.set(app, JSONObject(json).getString("text"))
                 "set_notification_sharing" ->
                     NotificationFilter.setEnabled(app, JSONObject(json).getBoolean("enabled"))
@@ -124,6 +131,7 @@ object RelaisNative {
                 "permissions" -> Permissions.statusJson(app)
                 "clipboard" -> Clipboard.read(app)
                 "notification_sharing" -> NotificationFilter.json(app)
+                "cache_dir" -> app.cacheDir.absolutePath
                 else -> null
             }
         }.onFailure { Log.w(TAG, "requête $kind ($arg) : ${it.message}") }.getOrNull()

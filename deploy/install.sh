@@ -41,12 +41,15 @@ as_relais() {
     fi
 }
 
+UPDATE_UNITS="relaisd-update.service relaisd-update.path relaisd-update.timer"
+
 if [ "$UNINSTALL" -eq 1 ]; then
     if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
-        systemctl disable --now relaisd 2>/dev/null || true
+        systemctl disable --now relaisd relaisd-update.path relaisd-update.timer 2>/dev/null || true
         systemctl daemon-reload || true
     fi
     rm -f "$UNIT"
+    for u in $UPDATE_UNITS; do rm -f "/etc/systemd/system/$u"; done
     rm -f "$BIN"
     echo "Relais désinstallé. Données conservées dans $DATA (supprimez-les à la main si besoin)."
     exit 0
@@ -81,8 +84,13 @@ fi
 if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
     echo "→ Service systemd"
     sed "s#/usr/bin/relaisd#$BIN#" "$HERE/relaisd.service" > "$UNIT"
+    # Mises à jour automatiques (désactivables : auto_update = false dans config.toml).
+    for u in $UPDATE_UNITS; do
+        sed "s#/usr/bin/relaisd#$BIN#; s#/var/lib/relais#$DATA#" "$HERE/$u" > "/etc/systemd/system/$u"
+    done
     systemctl daemon-reload
     systemctl enable --now relaisd
+    systemctl enable --now relaisd-update.path relaisd-update.timer
     systemctl --no-pager --lines=0 status relaisd || true
 else
     echo "systemd absent : lancez le serveur avec « sudo -u relais RELAIS_DATA_DIR=$DATA $BIN run »."
@@ -95,4 +103,6 @@ Relais est installé.
   • Vérifiez les adresses annoncées : $DATA/config.toml (public_addresses).
   • Appairez un appareil :  sudo -u relais relaisd pair
   • État du serveur      :  sudo -u relais relaisd status
+  • Mises à jour         :  automatiques (sudo relaisd update pour forcer,
+                            auto_update = false dans config.toml pour désactiver)
 MSG

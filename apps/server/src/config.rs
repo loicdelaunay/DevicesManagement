@@ -30,6 +30,15 @@ fn default_command_ttl_hours() -> u32 {
 fn default_pairing_ttl_minutes() -> u32 {
     10
 }
+fn yes() -> bool {
+    true
+}
+fn default_update_check_hours() -> u32 {
+    12
+}
+fn default_update_url() -> String {
+    relais_update::DEFAULT_API.to_owned()
+}
 
 /// Configuration du serveur (`config.toml`).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -50,6 +59,18 @@ pub struct Config {
     /// Durée de validité d'un lien d'appairage, en minutes.
     #[serde(default = "default_pairing_ttl_minutes")]
     pub pairing_ttl_minutes: u32,
+    /// Vérifier les nouvelles versions publiées (false : réseau isolé).
+    #[serde(default = "yes")]
+    pub update_check: bool,
+    /// Installer automatiquement les nouvelles versions du serveur.
+    #[serde(default = "yes")]
+    pub auto_update: bool,
+    /// Heures entre deux vérifications.
+    #[serde(default = "default_update_check_hours")]
+    pub update_check_hours: u32,
+    /// Adresse de la dernière version publiée (API des releases GitHub).
+    #[serde(default = "default_update_url")]
+    pub update_url: String,
 }
 
 /// Emplacements des fichiers du serveur.

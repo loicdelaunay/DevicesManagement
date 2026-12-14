@@ -7,7 +7,7 @@ import {
 import { Palette } from "std-widgets.slint";
 import { AppState } from "state.slint";
 import { AppIcons } from "icons.slint";
-import { ConnectionChip, FeatureOff } from "widgets.slint";
+import { ConnectionChip, FeatureOff, VersionBanner } from "widgets.slint";
 import { HomeView } from "views/home.slint";
 import { MessagesView } from "views/messages.slint";
 import { CallsView, IncomingCallBanner } from "views/calls.slint";
@@ -120,6 +120,13 @@ export component AppWindow inherits MaterialWindow {
                                 state: AppState.connection;
                             }
                         }
+                    }
+                    // Versions différentes ou mise à jour disponible.
+                    if AppState.paired && (AppState.version_warning != "" || AppState.update_version != "") : HorizontalLayout {
+                        padding_left: root.compact ? 12px : 24px;
+                        padding_right: root.compact ? 12px : 24px;
+                        padding_bottom: 8px;
+                        VersionBanner { }
                     }
                     if root.page == 0 : HomeView {
                         vertical_stretch: 1;

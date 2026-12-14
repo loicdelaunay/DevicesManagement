@@ -16,6 +16,8 @@ RUN useradd --system --home-dir /var/lib/relais --shell /usr/sbin/nologin relais
 COPY --from=build /src/target/release/relaisd /usr/local/bin/relaisd
 USER relais
 ENV RELAIS_DATA_DIR=/var/lib/relais
+# Mises à jour par une nouvelle image, pas par le serveur lui-même.
+ENV RELAIS_DOCKER=1
 VOLUME /var/lib/relais
 EXPOSE 4433/udp
 ENTRYPOINT ["relaisd"]

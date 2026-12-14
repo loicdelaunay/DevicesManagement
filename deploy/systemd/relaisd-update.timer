@@ -1,0 +1,12 @@
+# Vérification quotidienne (au cas où le serveur était arrêté à la sortie d'une version).
+[Unit]
+Description=Relais : vérification quotidienne des mises à jour du serveur
+
+[Timer]
+OnBootSec=1h
+OnUnitActiveSec=1d
+RandomizedDelaySec=2h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

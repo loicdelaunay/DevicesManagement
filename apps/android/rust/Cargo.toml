@@ -22,6 +22,7 @@ relais-core.workspace = true
 relais-crypto.workspace = true
 relais-proto.workspace = true
 relais-ui = { workspace = true, optional = true }
+relais-update.workspace = true
 slint = { workspace = true, optional = true, features = ["std", "compat-1-2", "backend-android-activity-06"] }
 tokio.workspace = true
 anyhow.workspace = true

@@ -6,6 +6,8 @@ ARG TARGETARCH
 COPY --chmod=755 ${TARGETARCH}/relaisd /usr/local/bin/relaisd
 COPY --chown=65532:65532 data /var/lib/relais
 ENV RELAIS_DATA_DIR=/var/lib/relais
+# Mises à jour par une nouvelle image, pas par le serveur lui-même.
+ENV RELAIS_DOCKER=1
 VOLUME /var/lib/relais
 EXPOSE 4433/udp
 ENTRYPOINT ["/usr/local/bin/relaisd"]

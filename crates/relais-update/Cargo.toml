@@ -1,0 +1,22 @@
+[package]
+name = "relais-update"
+description = "Mises à jour de Relais : dernière version publiée, téléchargement vérifié"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+sha2.workspace = true
+rustls.workspace = true
+ureq.workspace = true
+flate2.workspace = true
+tar.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
