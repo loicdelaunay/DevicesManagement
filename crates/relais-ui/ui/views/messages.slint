@@ -1,10 +1,10 @@
 import {
-    MaterialPalette, MaterialTypography, MaterialText, Icon, ScrollView, ListTile, TextField,
+    MaterialPalette, MaterialTypography, MaterialText, Icon, ListTile, TextField,
     FilledIconButton, VerticalDivider, TonalButton, Badge, IconButton,
 } from "@material";
 import { AppState } from "../state.slint";
 import { AppIcons } from "../icons.slint";
-import { PageHeader, EmptyState, InitialsAvatar } from "../widgets.slint";
+import { PageHeader, EmptyState, InitialsAvatar, VScroll } from "../widgets.slint";
 
 component ConversationRow {
     in property <string> name;
@@ -142,7 +142,7 @@ export component MessagesView {
                 title: "Aucune conversation";
                 text: "Les SMS de votre téléphone apparaîtront ici.";
             }
-            if AppState.conversations.length > 0 : ScrollView {
+            if AppState.conversations.length > 0 : VScroll {
                 VerticalLayout {
                     width: parent.width;
                     alignment: start;
@@ -232,7 +232,7 @@ export component MessagesView {
                         title: AppState.conversation_title;
                     }
                 }
-                ScrollView {
+                VScroll {
                     viewport_y: min(0px, self.visible_height - self.viewport_height);
                     VerticalLayout {
                         width: parent.width;

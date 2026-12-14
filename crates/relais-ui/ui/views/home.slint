@@ -1,10 +1,9 @@
 import {
     MaterialPalette, MaterialTypography, MaterialText, Icon, FilledCard, OutlinedCard,
-    TonalButton, ScrollView,
-} from "@material";
+    TonalButton, } from "@material";
 import { AppState } from "../state.slint";
 import { AppIcons } from "../icons.slint";
-import { PageHeader, InitialsAvatar, Helpers } from "../widgets.slint";
+import { PageHeader, InitialsAvatar, Helpers, VScroll } from "../widgets.slint";
 
 component StatCard inherits FilledCard {
     in property <image> icon;
@@ -47,7 +46,7 @@ export component HomeView {
             title: "Bonjour";
             subtitle: AppState.phone_id != "" ? "Votre téléphone : " + AppState.phone_name : "Aucun téléphone appairé pour l'instant";
         }
-        ScrollView {
+        VScroll {
             VerticalLayout {
                 width: parent.width;
                 alignment: start;

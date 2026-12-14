@@ -1,10 +1,10 @@
 import {
-    MaterialPalette, MaterialTypography, MaterialText, Icon, ScrollView, OutlinedCard, Switch,
+    MaterialPalette, MaterialTypography, MaterialText, Icon, OutlinedCard, Switch,
     TextField, TonalButton, IconButton, HorizontalDivider,
 } from "@material";
 import { AppState } from "../state.slint";
 import { AppIcons } from "../icons.slint";
-import { PageHeader, InitialsAvatar } from "../widgets.slint";
+import { PageHeader, InitialsAvatar, VScroll } from "../widgets.slint";
 
 // Choix des applications dont les notifications sont partagées (téléphone).
 export component NotificationAppsView {
@@ -90,7 +90,7 @@ export component NotificationAppsView {
                 }
             }
         }
-        ScrollView {
+        VScroll {
             vertical_stretch: 1;
             VerticalLayout {
                 width: parent.width;

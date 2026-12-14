@@ -1,9 +1,16 @@
 // Petits composants partagés, construits sur les Material 3 Components de Slint.
 
 import {
-    MaterialPalette, MaterialTypography, MaterialStyleMetrics, MaterialText, Icon,
+    MaterialPalette, MaterialTypography, MaterialStyleMetrics, MaterialText, Icon, ScrollView,
 } from "@material";
 import { AppIcons } from "icons.slint";
+
+// Défilement vertical uniquement : le contenu prend exactement la largeur visible
+// (jamais de défilement horizontal, notamment sur téléphone).
+export component VScroll inherits ScrollView {
+    horizontal_scrollbar_policy: ScrollBarPolicy.always_off;
+    content_width: self.visible_width;
+}
 
 // Titre de page.
 export component PageHeader inherits HorizontalLayout {

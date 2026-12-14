@@ -1,10 +1,10 @@
 import {
-    MaterialPalette, MaterialTypography, MaterialText, Icon, ScrollView, OutlinedCard, TextField,
+    MaterialPalette, MaterialTypography, MaterialText, Icon, OutlinedCard, TextField,
     TextButton, IconButton, TonalButton,
 } from "@material";
 import { AppState, NotificationItem } from "../state.slint";
 import { AppIcons } from "../icons.slint";
-import { PageHeader, EmptyState, InitialsAvatar } from "../widgets.slint";
+import { PageHeader, EmptyState, InitialsAvatar, VScroll } from "../widgets.slint";
 
 component NotificationCard inherits OutlinedCard {
     in property <NotificationItem> item;
@@ -112,7 +112,7 @@ export component NotificationsView {
             title: "Aucune notification";
             text: "Les notifications du téléphone et du serveur s'afficheront ici.";
         }
-        if AppState.notifications.length > 0 : ScrollView {
+        if AppState.notifications.length > 0 : VScroll {
             VerticalLayout {
                 width: parent.width;
                 alignment: start;

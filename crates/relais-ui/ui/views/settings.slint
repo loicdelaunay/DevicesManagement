@@ -1,18 +1,18 @@
 import {
-    MaterialPalette, MaterialTypography, MaterialText, Icon, ScrollView, OutlinedCard, Switch,
+    MaterialPalette, MaterialTypography, MaterialText, Icon, OutlinedCard, Switch,
     SegmentedButton, TextButton, HorizontalDivider,
 } from "@material";
 import { AppState } from "../state.slint";
 import { AppIcons } from "../icons.slint";
-import { PageHeader } from "../widgets.slint";
+import { PageHeader, VScroll } from "../widgets.slint";
 import { AboutSlint } from "std-widgets.slint";
 
 component SettingRow inherits HorizontalLayout {
     in property <image> icon;
     in property <string> title;
     in property <string> text;
-    padding: 16px;
-    spacing: 16px;
+    padding: AppState.mobile ? 12px : 16px;
+    spacing: AppState.mobile ? 12px : 16px;
 
     VerticalLayout {
         alignment: center;
@@ -28,6 +28,7 @@ component SettingRow inherits HorizontalLayout {
         spacing: 2px;
         MaterialText {
             text: root.title;
+            wrap: word_wrap;
             style: MaterialTypography.body_large;
             color: MaterialPalette.on_surface;
         }
@@ -42,6 +43,27 @@ component SettingRow inherits HorizontalLayout {
     @children
 }
 
+// Choix du thème (clair, sombre, système).
+component ThemeSelector inherits SegmentedButton {
+    items: [
+        { text: "Système" },
+        { text: "Clair", icon: AppIcons.light_mode },
+        { text: "Sombre", icon: AppIcons.dark_mode },
+    ];
+    current_index: AppState.theme_mode;
+    index_changed(index) => {
+        AppState.set_theme(index);
+    }
+}
+
+// Sur téléphone, un contrôle large passe sous le texte de la ligne.
+component BelowRow inherits HorizontalLayout {
+    padding_left: 12px;
+    padding_right: 12px;
+    padding_bottom: 12px;
+    alignment: start;
+}
+
 export component SettingsView {
     property <bool> confirm_unpair;
     callback open_apps();
@@ -50,12 +72,12 @@ export component SettingsView {
         PageHeader {
             title: "Paramètres";
         }
-        ScrollView {
+        VScroll {
             VerticalLayout {
                 width: parent.width;
                 alignment: start;
-                padding_left: 24px;
-                padding_right: 24px;
+                padding_left: AppState.mobile ? 16px : 24px;
+                padding_right: AppState.mobile ? 16px : 24px;
                 padding_bottom: 24px;
                 spacing: 16px;
 
@@ -65,24 +87,19 @@ export component SettingsView {
                     color: MaterialPalette.primary;
                 }
                 OutlinedCard {
-                    SettingRow {
-                        icon: AppIcons.contrast;
-                        title: "Thème";
-                        text: "Material 3, suit le système par défaut.";
-                        VerticalLayout {
-                            alignment: center;
-                            horizontal_stretch: 0;
-                            SegmentedButton {
-                                items: [
-                                    { text: "Système" },
-                                    { text: "Clair", icon: AppIcons.light_mode },
-                                    { text: "Sombre", icon: AppIcons.dark_mode },
-                                ];
-                                current_index: AppState.theme_mode;
-                                index_changed(index) => {
-                                    AppState.set_theme(index);
-                                }
+                    VerticalLayout {
+                        SettingRow {
+                            icon: AppIcons.contrast;
+                            title: "Thème";
+                            text: "Material 3, suit le système par défaut.";
+                            if !AppState.mobile : VerticalLayout {
+                                alignment: center;
+                                horizontal_stretch: 0;
+                                ThemeSelector { }
                             }
+                        }
+                        if AppState.mobile : BelowRow {
+                            ThemeSelector { }
                         }
                     }
                 }
@@ -289,13 +306,21 @@ export component SettingsView {
                     color: MaterialPalette.primary;
                 }
                 OutlinedCard {
-                    SettingRow {
-                        icon: AppIcons.info;
-                        title: "Relais " + AppState.version;
-                        text: "Logiciel libre (MIT OR Apache-2.0). Interface réalisée avec Slint et ses Material 3 Components ; icônes Material Symbols.";
-                        AboutSlint {
-                            width: 140px;
-                            height: 80px;
+                    VerticalLayout {
+                        SettingRow {
+                            icon: AppIcons.info;
+                            title: "Relais " + AppState.version;
+                            text: "Logiciel libre (MIT OR Apache-2.0). Interface réalisée avec Slint et ses Material 3 Components ; icônes Material Symbols.";
+                            if !AppState.mobile : AboutSlint {
+                                width: 140px;
+                                height: 80px;
+                            }
+                        }
+                        if AppState.mobile : BelowRow {
+                            AboutSlint {
+                                width: 140px;
+                                height: 80px;
+                            }
                         }
                     }
                 }

@@ -1,10 +1,10 @@
 import {
-    MaterialPalette, MaterialTypography, MaterialText, Icon, ScrollView, TextField, FilledButton,
+    MaterialPalette, MaterialTypography, MaterialText, Icon, TextField, FilledButton,
     OutlinedCard, VerticalDivider,
 } from "@material";
 import { AppState } from "../state.slint";
 import { AppIcons } from "../icons.slint";
-import { PageHeader, EmptyState, InitialsAvatar } from "../widgets.slint";
+import { PageHeader, EmptyState, InitialsAvatar, VScroll } from "../widgets.slint";
 
 component CallRow {
     in property <string> name;
@@ -76,7 +76,7 @@ export component CallsView {
                 title: "Aucun appel";
                 text: "Le journal d'appels du téléphone apparaîtra ici.";
             }
-            if AppState.calls.length > 0 : ScrollView {
+            if AppState.calls.length > 0 : VScroll {
                 VerticalLayout {
                     width: parent.width;
                     alignment: start;

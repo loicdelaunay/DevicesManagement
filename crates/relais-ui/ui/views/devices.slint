@@ -1,10 +1,10 @@
 import {
-    MaterialPalette, MaterialTypography, MaterialText, Icon, ScrollView, OutlinedCard, FilledCard,
+    MaterialPalette, MaterialTypography, MaterialText, Icon, OutlinedCard, FilledCard,
     TextButton, TextField, Dialog, TonalButton,
 } from "@material";
 import { AppState, DeviceItem } from "../state.slint";
 import { AppIcons } from "../icons.slint";
-import { PageHeader, InitialsAvatar, Helpers } from "../widgets.slint";
+import { PageHeader, InitialsAvatar, Helpers, VScroll } from "../widgets.slint";
 
 component DeviceCard inherits OutlinedCard {
     in property <DeviceItem> device;
@@ -151,7 +151,7 @@ export component DevicesView {
                 }
             }
         }
-        ScrollView {
+        VScroll {
             VerticalLayout {
                 width: parent.width;
                 alignment: start;
