@@ -117,6 +117,9 @@ jobs:
     runs-on: macos-latest
     env:
       RELAIS_VERSION: ${{ needs.plan.outputs.version }}
+      # Code C des dépendances (OpenH264, SQLite…) compilé pour macOS 11 comme le
+      # reste, et non pour la version du Mac de compilation.
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
       HAS_APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 != '' }}
     steps:
       - uses: actions/checkout@v5
