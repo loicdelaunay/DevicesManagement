@@ -8,7 +8,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -19,6 +19,7 @@ use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, Server
 use rustls::crypto::{CryptoProvider, WebPkiSupportedAlgorithms};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime};
 use rustls::server::WebPkiClientVerifier;
+use rustls::server::danger::ClientCertVerifier;
 use rustls::{DigitallySignedStruct, RootCertStore, SignatureScheme};
 
 pub use quinn::{Connection, Endpoint, RecvStream, SendStream, VarInt};
@@ -306,6 +307,188 @@ pub async fn connect_with(
     Err(last_error)
 }
 
+// ------------------------------------------------------------------ Direct (réseau local)
+//
+// Deux appareils de la flotte peuvent se joindre sans passer par le serveur
+// (flux lourds : vidéo du contrôle à distance). Même exigence qu'avec le
+// serveur : TLS 1.3, certificats des deux côtés signés par l'autorité de la
+// flotte ; le client vérifie en plus que l'appareil joint est bien celui attendu.
+
+/// Nom présenté lors d'une connexion directe (ignoré : le pair est reconnu
+/// par l'identité de son certificat).
+const PEER_NAME: &str = "relais-device";
+
+/// Session interactive : coupure détectée en quelques secondes, pour revenir
+/// vite au chemin par le serveur.
+fn peer_transport() -> Arc<quinn::TransportConfig> {
+    transport_config(Some(Duration::from_secs(1)), Duration::from_secs(5))
+}
+
+fn device_material(tls: &ClientTls) -> Result<(Vec<u8>, &ClientIdentity)> {
+    match (&tls.trust, &tls.identity) {
+        (TrustAnchor::Certificate(ca), Some(identity)) => Ok((ca.clone(), identity)),
+        _ => bail!("appareil non appairé"),
+    }
+}
+
+fn device_verifier(
+    ca: &[u8],
+    provider: Arc<CryptoProvider>,
+) -> Result<Arc<dyn ClientCertVerifier>> {
+    let mut roots = RootCertStore::empty();
+    roots
+        .add(CertificateDer::from(ca.to_vec()))
+        .context("certificat d'autorité invalide")?;
+    WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider)
+        .build()
+        .context("vérificateur des certificats d'appareils")
+}
+
+/// Point d'écoute d'un appareil pour les connexions directes des autres
+/// appareils de la flotte (certificat obligatoire). Voir [`peer_device`].
+pub fn peer_endpoint(bind: SocketAddr, tls: &ClientTls) -> Result<Endpoint> {
+    let (ca, identity) = device_material(tls)?;
+    let provider = provider();
+    let verifier = device_verifier(&ca, provider.clone())?;
+    let chain = vec![
+        CertificateDer::from(identity.certificate_der.clone()),
+        CertificateDer::from(ca),
+    ];
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(identity.key_pkcs8.clone()));
+    let mut crypto = rustls::ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])?
+        .with_client_cert_verifier(verifier)
+        .with_single_cert(chain, key)
+        .context("certificat de l'appareil")?;
+    crypto.alpn_protocols = vec![ALPN.to_vec()];
+    let mut config =
+        quinn::ServerConfig::with_crypto(Arc::new(QuicServerConfig::try_from(crypto)?));
+    config.transport_config(peer_transport());
+    Ok(Endpoint::server(config, bind)?)
+}
+
+/// Identité (empreinte de clé) de l'appareil à l'autre bout d'une connexion directe.
+pub fn peer_device(conn: &Connection) -> Option<String> {
+    let der = peer_certificate(conn)?;
+    relais_crypto::DeviceId::from_certificate(&der)
+        .ok()
+        .map(|id| id.as_str().to_owned())
+}
+
+/// Vérifie l'appareil joint : certificat signé par l'autorité de la flotte, et
+/// identité attendue (sinon un autre appareil de la flotte pourrait se faire passer pour lui).
+#[derive(Debug)]
+struct PeerDeviceVerifier {
+    chain: Arc<dyn ClientCertVerifier>,
+    expected: String,
+    algorithms: WebPkiSupportedAlgorithms,
+}
+
+impl ServerCertVerifier for PeerDeviceVerifier {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp_response: &[u8],
+        now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        self.chain
+            .verify_client_cert(end_entity, intermediates, now)?;
+        let id = relais_crypto::DeviceId::from_certificate(end_entity).map_err(|_| {
+            rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding)
+        })?;
+        if id.as_str() != self.expected {
+            return Err(rustls::Error::InvalidCertificate(
+                rustls::CertificateError::NotValidForName,
+            ));
+        }
+        Ok(ServerCertVerified::assertion())
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls12_signature(message, cert, dss, &self.algorithms)
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        rustls::crypto::verify_tls13_signature(message, cert, dss, &self.algorithms)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        self.algorithms.supported_schemes()
+    }
+}
+
+/// Connexion directe à l'appareil `device_id` (voir [`peer_endpoint`]), depuis
+/// `endpoint` (créé avec `Endpoint::client`).
+pub async fn connect_peer(
+    endpoint: &Endpoint,
+    address: SocketAddr,
+    tls: &ClientTls,
+    device_id: &str,
+    timeout: Duration,
+) -> Result<Connection> {
+    let (ca, identity) = device_material(tls)?;
+    let provider = provider();
+    let verifier = Arc::new(PeerDeviceVerifier {
+        chain: device_verifier(&ca, provider.clone())?,
+        expected: device_id.to_owned(),
+        algorithms: provider.signature_verification_algorithms,
+    });
+    let chain = vec![
+        CertificateDer::from(identity.certificate_der.clone()),
+        CertificateDer::from(ca),
+    ];
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(identity.key_pkcs8.clone()));
+    let mut crypto = rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])?
+        .dangerous()
+        .with_custom_certificate_verifier(verifier)
+        .with_client_auth_cert(chain, key)
+        .context("certificat de l'appareil")?;
+    crypto.alpn_protocols = vec![ALPN.to_vec()];
+    let mut config = quinn::ClientConfig::new(Arc::new(QuicClientConfig::try_from(crypto)?));
+    config.transport_config(peer_transport());
+    let connecting = endpoint.connect_with(config, address, PEER_NAME)?;
+    tokio::time::timeout(timeout, connecting)
+        .await
+        .map_err(|_| anyhow!("délai dépassé"))?
+        .with_context(|| format!("connexion directe à {address}"))
+}
+
+/// Adresses IPv4 de cet appareil où d'autres appareils peuvent le joindre
+/// directement : réseau local d'abord, puis autres (VPN…), puis boucle locale
+/// (même machine).
+pub fn local_addresses(port: u16) -> Vec<SocketAddr> {
+    let mut addresses: Vec<IpAddr> = if_addrs::get_if_addrs()
+        .map(|list| list.into_iter().map(|i| i.ip()).collect())
+        .unwrap_or_default();
+    addresses.retain(|ip| match ip {
+        IpAddr::V4(v4) => !v4.is_unspecified() && !v4.is_link_local() && !v4.is_multicast(),
+        IpAddr::V6(_) => false,
+    });
+    addresses.sort_by_key(|ip| match ip {
+        IpAddr::V4(v4) if v4.is_private() => 0,
+        IpAddr::V4(v4) if v4.is_loopback() => 2,
+        _ => 1,
+    });
+    addresses.dedup();
+    addresses
+        .into_iter()
+        .map(|ip| SocketAddr::new(ip, port))
+        .collect()
+}
+
 // ------------------------------------------------------------------ Flux de trames
 
 /// Flux bidirectionnel de [`Frame`] préfixées par leur longueur.
@@ -497,5 +680,76 @@ mod tests {
         }
         .await;
         assert!(result.is_err() || result.unwrap().is_none());
+    }
+
+    fn device_tls(ca: &FleetCa, name: &str) -> (ClientTls, String) {
+        let key = DeviceKey::generate().unwrap();
+        let issued = ca
+            .issue_device_certificate(&key.certificate_request(name).unwrap())
+            .unwrap();
+        let tls = ClientTls {
+            trust: TrustAnchor::Certificate(ca.certificate_der().to_vec()),
+            identity: Some(ClientIdentity {
+                certificate_der: issued.certificate_der,
+                key_pkcs8: key.pkcs8_der(),
+            }),
+        };
+        (tls, key.device_id().as_str().to_owned())
+    }
+
+    #[tokio::test]
+    async fn devices_connect_directly() {
+        let ca = FleetCa::generate("test").unwrap();
+        let (phone_tls, phone_id) = device_tls(&ca, "téléphone");
+        let (pc_tls, pc_id) = device_tls(&ca, "pc");
+        let listener = peer_endpoint("127.0.0.1:0".parse().unwrap(), &phone_tls).unwrap();
+        let addr = listener.local_addr().unwrap();
+        let accept = tokio::spawn(async move {
+            let conn = listener.accept().await.unwrap().await.unwrap();
+            let who = peer_device(&conn).unwrap();
+            let mut stream = FramedStream::accept(&conn).await.unwrap();
+            let frame = stream.recv().await.unwrap().unwrap();
+            stream.send(&frame).await.unwrap();
+            conn.closed().await;
+            who
+        });
+        let endpoint = Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+        let conn = connect_peer(&endpoint, addr, &pc_tls, &phone_id, Duration::from_secs(5))
+            .await
+            .unwrap();
+        let mut stream = FramedStream::open(&conn).await.unwrap();
+        stream.send(&hello()).await.unwrap();
+        assert_eq!(stream.recv().await.unwrap().unwrap(), hello());
+        conn.close(0u32.into(), b"");
+        assert_eq!(accept.await.unwrap(), pc_id);
+    }
+
+    #[tokio::test]
+    async fn direct_connection_checks_the_expected_device() {
+        let ca = FleetCa::generate("test").unwrap();
+        let (phone_tls, _) = device_tls(&ca, "téléphone");
+        let (pc_tls, _) = device_tls(&ca, "pc");
+        let (_, other_id) = device_tls(&ca, "autre");
+        let listener = peer_endpoint("127.0.0.1:0".parse().unwrap(), &phone_tls).unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            if let Some(incoming) = listener.accept().await {
+                let _ = incoming.await;
+            }
+        });
+        let endpoint = Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+        // L'appareil qui répond n'est pas celui attendu : refusé.
+        let result =
+            connect_peer(&endpoint, addr, &pc_tls, &other_id, Duration::from_secs(5)).await;
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn local_addresses_put_loopback_last() {
+        let list = local_addresses(4433);
+        assert!(list.iter().all(|a| a.port() == 4433 && a.is_ipv4()));
+        if let Some(pos) = list.iter().position(|a| a.ip().is_loopback()) {
+            assert!(list[pos..].iter().all(|a| a.ip().is_loopback()));
+        }
     }
 }

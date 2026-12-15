@@ -59,7 +59,8 @@
     <string name="screen_failed">Capture d\'écran impossible sur le téléphone.</string>
     <string name="screen_stopped_by_user">Partage arrêté sur le téléphone.</string>
     <string name="screen_unknown_device">Un appareil</string>
-    <string name="screen_sharing_with">Écran partagé avec %1$s</string>
+    <string name="screen_sharing_direct">Écran partagé avec %1$s · direct (même réseau)</string>
+    <string name="screen_sharing_relayed">Écran partagé avec %1$s · via le serveur</string>
     <string name="screen_stop">Arrêter le partage</string>
 
     <string name="file_received_title">Fichier reçu de %1$s</string>

@@ -68,19 +68,39 @@ fn start_client_with(
     profile: &Profile,
     shared_dir: Option<std::path::PathBuf>,
 ) -> (Client, broadcast::Receiver<ClientEvent>) {
+    start_client_opts(
+        profile,
+        ClientOptions {
+            shared_dir,
+            ..ClientOptions::default()
+        },
+    )
+}
+
+fn start_client_opts(
+    profile: &Profile,
+    options: ClientOptions,
+) -> (Client, broadcast::Receiver<ClientEvent>) {
     let client = Client::start(
         profile.clone(),
         ClientOptions {
             app_version: "test".into(),
             platform: "test".into(),
-            shared_dir,
             inbox_dir: Some(profile.dir().join("recus")),
-            ..ClientOptions::default()
+            ..options
         },
     )
     .unwrap();
     let rx = client.subscribe();
     (client, rx)
+}
+
+/// Sans chemin direct : tout passe par le serveur.
+fn relayed() -> ClientOptions {
+    ClientOptions {
+        direct_screen: false,
+        ..ClientOptions::default()
+    }
 }
 
 async fn wait_for<T>(
@@ -537,8 +557,8 @@ async fn screen_sharing_session() {
     let phone_profile = f.pair("Téléphone", DeviceKind::Phone).await;
     let desktop_profile = f.pair("PC", DeviceKind::Desktop).await;
     let phone_id = phone_profile.load_config().unwrap().device_id;
-    let (phone, mut phone_rx) = start_client(&phone_profile);
-    let (desktop, mut desktop_rx) = start_client(&desktop_profile);
+    let (phone, mut phone_rx) = start_client_opts(&phone_profile, relayed());
+    let (desktop, mut desktop_rx) = start_client_opts(&desktop_profile, relayed());
     wait_connected(&phone, &mut phone_rx).await;
     wait_connected(&desktop, &mut desktop_rx).await;
 
@@ -737,6 +757,108 @@ async fn screen_sharing_session() {
         Some(ViewerEvent::Ended(Some(reason))) => assert!(reason.contains("refusé")),
         other => panic!("refus attendu : {other:?}"),
     }
+
+    phone.shutdown().await;
+    desktop.shutdown().await;
+    f.server.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn screen_goes_direct_on_the_same_network() {
+    use relais_core::{FramePush, ViewerEvent};
+    use relais_proto::{InputEvent, ScreenFrame, StreamSettings, Tap, codec, input_event};
+
+    let f = Fixture::start();
+    let phone_profile = f.pair("Téléphone", DeviceKind::Phone).await;
+    let desktop_profile = f.pair("PC", DeviceKind::Desktop).await;
+    let phone_id = phone_profile.load_config().unwrap().device_id;
+    let (phone, mut phone_rx) = start_client(&phone_profile);
+    let (desktop, mut desktop_rx) = start_client(&desktop_profile);
+    wait_connected(&phone, &mut phone_rx).await;
+    wait_connected(&desktop, &mut desktop_rx).await;
+
+    let mut viewer = desktop
+        .open_screen(&phone_id, StreamSettings::default(), &[codec::H264])
+        .await
+        .unwrap();
+    let session = wait_for(&mut phone_rx, |e| match e {
+        ClientEvent::ScreenRequested { session_id, .. } => Some(session_id.clone()),
+        _ => None,
+    })
+    .await;
+    // Même machine, donc même réseau : les deux côtés passent en direct.
+    wait_for(&mut phone_rx, |e| match e {
+        ClientEvent::ScreenPath { session_id, direct } if *session_id == session => {
+            assert!(direct);
+            Some(())
+        }
+        _ => None,
+    })
+    .await;
+    let direct = tokio::time::timeout(TIMEOUT, async {
+        loop {
+            match viewer.next().await {
+                Some(ViewerEvent::Path { direct }) => break direct,
+                Some(_) => continue,
+                None => panic!("session terminée"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(direct);
+
+    // Vidéo par le chemin direct, à partir d'une image clé.
+    let video = |i: u8, keyframe: bool| ScreenFrame {
+        data: vec![0, 0, 0, 1, i],
+        width: 720,
+        height: 1600,
+        codec: codec::H264.to_owned(),
+        keyframe,
+        ..Default::default()
+    };
+    let mut received = Vec::new();
+    for i in 1..=5u8 {
+        let outcome = phone.push_screen_frame(&session, video(i, i == 1));
+        assert_eq!(outcome, FramePush::Sent, "image {i}");
+        match tokio::time::timeout(TIMEOUT, viewer.next()).await.unwrap() {
+            Some(ViewerEvent::Frame(frame)) => received.push(frame.data[4]),
+            other => panic!("image attendue : {other:?}"),
+        }
+    }
+    assert_eq!(received, [1, 2, 3, 4, 5]);
+
+    // Gestes et mesure de latence par le même chemin.
+    assert!(viewer.send_input(InputEvent {
+        kind: Some(input_event::Kind::Tap(Tap { x: 0.25, y: 0.75 })),
+    }));
+    let input = wait_for(&mut phone_rx, |e| match e {
+        ClientEvent::ScreenInput { input, .. } => Some(input.clone()),
+        _ => None,
+    })
+    .await;
+    assert!(matches!(input.kind, Some(input_event::Kind::Tap(t)) if t.x == 0.25));
+    assert!(viewer.control().unwrap().ping());
+    let latency = tokio::time::timeout(TIMEOUT, async {
+        loop {
+            match viewer.next().await {
+                Some(ViewerEvent::Latency(ms)) => break ms,
+                Some(_) => continue,
+                None => panic!("session terminée"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(latency < 5_000);
+
+    // Arrêt côté PC : le téléphone est prévenu (par le tunnel relayé).
+    viewer.stop();
+    wait_for(&mut phone_rx, |e| {
+        matches!(e, ClientEvent::ScreenStopped { session_id } if *session_id == session)
+            .then_some(())
+    })
+    .await;
 
     phone.shutdown().await;
     desktop.shutdown().await;

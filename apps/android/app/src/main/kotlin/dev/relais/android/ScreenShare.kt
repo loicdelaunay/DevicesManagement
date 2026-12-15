@@ -80,6 +80,11 @@ object ScreenShare {
     /** Nom de l'appareil qui regarde l'écran (null : aucun partage). */
     val viewer: String? get() = capture?.request?.from
 
+    /** La vidéo part en direct (même réseau) plutôt que par le serveur. */
+    @Volatile
+    var direct = false
+        private set
+
     private var hintShown = false
 
     fun onRequest(context: Context, json: String) {
@@ -141,6 +146,7 @@ object ScreenShare {
             return
         }
         hintShown = false
+        direct = false
         capture = Capture(context.applicationContext, request, projection).also { it.start() }
         service.refreshNotification()
     }
@@ -152,6 +158,14 @@ object ScreenShare {
         current.update(
             data.optInt("maxWidth"), data.optInt("fps"), data.optInt("quality"), data.optInt("bitrateKbps"),
         )
+    }
+
+    /** Chemin de la vidéo : direct (même réseau) ou par le serveur. */
+    fun onPath(json: String) {
+        val data = JSONObject(json)
+        if (capture?.request?.sessionId != data.optString("sessionId")) return
+        direct = data.optBoolean("direct")
+        RelaisService.instance?.refreshNotification()
     }
 
     /** Geste ou saisie envoyé par l'ordinateur. */

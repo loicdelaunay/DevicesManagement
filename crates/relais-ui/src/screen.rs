@@ -109,6 +109,8 @@ impl Stats {
         self.since = Some(Instant::now());
         self.frames = 0;
         self.bytes = 0;
+        // Espaces insécables et « gluon » après la barre oblique : une valeur
+        // n'est jamais coupée en fin de ligne (« 60 i/s » reste entier).
         let mut parts = Vec::new();
         if !self.codec.is_empty() {
             parts.push(codec::label(&self.codec).to_owned());
@@ -116,10 +118,10 @@ impl Stats {
         if self.size.0 > 0 {
             parts.push(format!("{}×{}", self.size.0, self.size.1));
         }
-        parts.push(format!("{fps:.0} i/s"));
-        parts.push(format!("{mbits:.1} Mbit/s").replace('.', ","));
+        parts.push(format!("{fps:.0}\u{a0}i/\u{2060}s"));
+        parts.push(format!("{mbits:.1}\u{a0}Mbit/\u{2060}s").replace('.', ","));
         if let Some(ms) = self.latency_ms {
-            parts.push(format!("latence {ms} ms"));
+            parts.push(format!("latence\u{a0}{ms}\u{a0}ms"));
         }
         Some(parts.join(" · "))
     }
@@ -231,6 +233,9 @@ fn run_session(
                     batch.push(frame);
                 }
                 ViewerEvent::Latency(ms) => stats.latency_ms = Some(ms),
+                ViewerEvent::Path { direct } => {
+                    set_ui(&weak, move |app| app.set_screen_direct(direct));
+                }
                 ViewerEvent::Ended(reason) => {
                     ended = Some(reason);
                     break;
@@ -347,6 +352,7 @@ pub(crate) fn register(ui: &AppWindow, shared: &Arc<Shared>) {
             };
             app.set_screen_active(true);
             app.set_screen_has_frame(false);
+            app.set_screen_direct(false);
             app.set_screen_status(SharedString::new());
             app.set_screen_stats(SharedString::new());
             let weak = weak.clone();
@@ -562,7 +568,11 @@ mod tests {
             stats.frame(&frame);
         }
         stats.latency_ms = Some(42);
-        let text = stats.report().unwrap();
+        let text = stats
+            .report()
+            .unwrap()
+            .replace('\u{a0}', " ")
+            .replace('\u{2060}', "");
         assert_eq!(
             text,
             "AV1 · 1080×2400 · 30 i/s · 12,0 Mbit/s · latence 42 ms"

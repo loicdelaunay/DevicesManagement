@@ -88,6 +88,9 @@ enum Commands {
         /// défaut tous : av1, h264, jpeg.
         #[arg(long, value_delimiter = ',')]
         screen_codecs: Vec<String>,
+        /// N'ouvre pas de chemin direct (même réseau) : tout passe par le serveur.
+        #[arg(long)]
+        no_direct: bool,
     },
     /// Fichiers d'un autre appareil (ou du serveur).
     Files {
@@ -179,9 +182,11 @@ async fn main() -> Result<()> {
             share,
             screen,
             screen_codecs,
+            no_direct,
         } => {
             let options = ClientOptions {
                 shared_dir: share,
+                direct_screen: !no_direct,
                 ..ClientOptions::default()
             };
             let (client, mut rx) = connect_with(&profile, options).await?;
@@ -559,5 +564,13 @@ fn print_event(client: &Client, event: &ClientEvent) {
         ),
         ClientEvent::ScreenInput { input, .. } => println!("[écran] geste : {:?}", input.kind),
         ClientEvent::ScreenStopped { .. } => println!("[écran] session terminée"),
+        ClientEvent::ScreenPath { direct, .. } => println!(
+            "[écran] chemin : {}",
+            if *direct {
+                "direct (même réseau)"
+            } else {
+                "via le serveur"
+            }
+        ),
     }
 }

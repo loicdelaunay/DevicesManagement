@@ -329,6 +329,7 @@ fn start_client(ui: &AppWindow, shared: &Arc<Shared>) {
         inbox_dir,
         low_power: shared.hooks.device_kind() == DeviceKind::Phone,
         capabilities: shared.hooks.capabilities(),
+        ..ClientOptions::default()
     };
     let started = shared
         .hooks

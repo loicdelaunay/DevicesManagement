@@ -112,6 +112,7 @@ object RelaisNative {
                 "screen_request" -> ScreenShare.onRequest(app, json)
                 "screen_input" -> ScreenShare.onInput(app, json)
                 "screen_settings" -> ScreenShare.onSettings(json)
+                "screen_path" -> ScreenShare.onPath(json)
                 "screen_stopped" -> ScreenShare.onStopped(JSONObject(json).getString("sessionId"))
                 "file_received" -> Files.onReceived(app, json)
                 "features_changed" -> NotificationFilter.onFeaturesChanged(app)

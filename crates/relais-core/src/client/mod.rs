@@ -51,6 +51,9 @@ pub struct ClientOptions {
     pub low_power: bool,
     /// Fonctions que cet appareil sait faire (voir [`relais_proto::feature`]).
     pub capabilities: Vec<String>,
+    /// Contrôle à distance : vidéo et gestes en direct quand les deux appareils
+    /// sont sur le même réseau (sinon, et en secours, par le serveur).
+    pub direct_screen: bool,
 }
 
 impl Default for ClientOptions {
@@ -65,6 +68,7 @@ impl Default for ClientOptions {
                 .iter()
                 .map(|f| (*f).to_owned())
                 .collect(),
+            direct_screen: true,
         }
     }
 }
@@ -129,6 +133,12 @@ pub enum ClientEvent {
     /// La session d'écran est terminée (fermée par l'un ou l'autre côté).
     ScreenStopped {
         session_id: String,
+    },
+    /// Chemin de la session d'écran : `true` en direct (même réseau), `false`
+    /// par le serveur (repli).
+    ScreenPath {
+        session_id: String,
+        direct: bool,
     },
 }
 

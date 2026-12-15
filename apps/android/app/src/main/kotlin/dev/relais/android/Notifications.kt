@@ -95,7 +95,10 @@ object Notifications {
         val sharing = NotificationFilter.isEnabled(context)
         val viewer = ScreenShare.viewer
         val text = when {
-            viewer != null -> context.getString(R.string.screen_sharing_with, viewer)
+            viewer != null -> context.getString(
+                if (ScreenShare.direct) R.string.screen_sharing_direct else R.string.screen_sharing_relayed,
+                viewer,
+            )
             !sharing -> context.getString(R.string.state_with_pause, stateText(context, state))
             else -> stateText(context, state)
         }

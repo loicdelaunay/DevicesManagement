@@ -365,6 +365,22 @@ message FrameAck {
 // image clé, décodable sans les précédentes.
 message KeyframeRequest {}
 
+// Chemin direct (même réseau) : pendant la session, l'appareil partagé écoute
+// sur ses adresses locales et les annonce par le tunnel relayé. Le spectateur
+// s'y connecte (QUIC, certificats de la flotte des deux côtés) et ouvre un flux
+// qui commence par DirectHello ; l'appareil répond par un TunnelReply. Vidéo,
+// gestes, réglages et mesures passent alors par ce flux, le tunnel relayé
+// restant ouvert en secours (et pour la fin de session).
+message DirectOffer {
+  repeated string addresses = 1;
+  bytes token = 2;
+}
+
+message DirectHello {
+  string session_id = 1;
+  bytes token = 2;
+}
+
 // Mesure de latence : le spectateur envoie l'heure de SON horloge, l'appareil
 // partagé la renvoie telle quelle (pong) après les images déjà en file.
 message Ping {
@@ -469,6 +485,8 @@ message TunnelMessage {
     Ping pong = 6;
     FrameAck ack = 7;
     KeyframeRequest keyframe_request = 8;
+    DirectOffer direct_offer = 9;
+    DirectHello direct_hello = 10;
   }
 }
 

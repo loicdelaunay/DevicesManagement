@@ -92,6 +92,8 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal"] }
 tempfile = "3"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 directories = "6"
+# Adresses locales annoncées pour le chemin direct entre appareils.
+if-addrs = "0.16"
 
 [profile.release]
 lto = "thin"

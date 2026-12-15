@@ -1,17 +1,19 @@
 //! Tunnels : fichiers et partage d'écran entre appareils, relayés par le serveur.
 
 use std::collections::VecDeque;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use relais_files::FileArea;
-use relais_net::{RecvStream, SendStream};
+use relais_net::{ClientTls, Endpoint, RecvStream, SendStream};
 use relais_proto::{
-    DirectoryListing, FrameAck, InputEvent, KeyframeRequest, Ping, ScreenFrame, StreamSettings,
-    TunnelMessage, TunnelOpen, TunnelReply, codec, new_id, now_ms, read_message, tunnel_kind,
-    tunnel_message, write_message,
+    DirectHello, DirectOffer, DirectoryListing, FrameAck, InputEvent, KeyframeRequest, Ping,
+    ScreenFrame, StreamSettings, TunnelMessage, TunnelOpen, TunnelReply, codec, new_id, now_ms,
+    read_message, tunnel_kind, tunnel_message, write_message,
 };
 use tokio::sync::mpsc;
 
@@ -46,8 +48,16 @@ pub(super) enum ScreenOut {
     Frame(ScreenFrame),
     /// Réponse à un ping du spectateur (son horloge, renvoyée telle quelle).
     Pong(i64),
+    /// Adresses du chemin direct (toujours par le serveur).
+    Offer(DirectOffer),
     Reject(String),
 }
+
+/// Délai de connexion directe : au-delà, les appareils ne sont pas sur le même
+/// réseau (ou un pare-feu bloque) et tout continue de passer par le serveur.
+const DIRECT_CONNECT_TIMEOUT: Duration = Duration::from_millis(1500);
+/// Délai d'attente du spectateur sur le chemin direct, une fois annoncé.
+const DIRECT_WAIT: Duration = Duration::from_secs(10);
 
 /// Session d'écran servie par cet appareil.
 pub(super) struct ScreenSession {
@@ -177,6 +187,14 @@ impl Flow {
         Ok(self.next_seq + 1)
     }
 
+    /// Changement de chemin (direct ↔ serveur) : les images en route sur
+    /// l'ancien chemin ne seront pas accusées ; on repart d'une image clé.
+    fn switch_path(&mut self) {
+        self.in_flight.clear();
+        self.min_rtt = None;
+        self.request_keyframe();
+    }
+
     fn sent(&mut self, seq: u64, keyframe: bool, now: Instant) {
         self.next_seq = seq;
         if self.acks {
@@ -260,6 +278,11 @@ impl WeakScreenControl {
 #[derive(Debug)]
 pub enum ViewerEvent {
     Frame(ScreenFrame),
+    /// Chemin emprunté par la vidéo et les gestes : `true` en direct (même
+    /// réseau), `false` par le serveur (au départ, et en cas de repli).
+    Path {
+        direct: bool,
+    },
     /// Aller-retour mesuré par un ping, en millisecondes (images en file comprises).
     Latency(u32),
     /// Fin de la session, avec la raison si elle a été refusée ou a échoué.
@@ -420,6 +443,101 @@ pub(super) async fn serve_incoming(inner: Arc<Inner>, mut send: SendStream, mut 
     }
 }
 
+/// Message du spectateur, reçu par le serveur ou par le chemin direct.
+async fn on_viewer_message(
+    inner: &Inner,
+    session_id: &str,
+    flow: &Mutex<Flow>,
+    pong_tx: &mpsc::Sender<ScreenOut>,
+    message: TunnelMessage,
+) {
+    match message.body {
+        Some(tunnel_message::Body::Input(input)) => inner.emit(ClientEvent::ScreenInput {
+            session_id: session_id.to_owned(),
+            input,
+        }),
+        Some(tunnel_message::Body::Settings(settings)) => {
+            lock(flow).set_latency(settings.latency_ms);
+            inner.emit(ClientEvent::ScreenSettings {
+                session_id: session_id.to_owned(),
+                settings,
+            })
+        }
+        Some(tunnel_message::Body::Ack(ack)) => lock(flow).ack(ack.seq, Instant::now()),
+        Some(tunnel_message::Body::KeyframeRequest(_)) => lock(flow).request_keyframe(),
+        // Répondu dans l'ordre des images déjà en file : mesure la latence réelle.
+        Some(tunnel_message::Body::Ping(ping)) => {
+            let _ = pong_tx.send(ScreenOut::Pong(ping.sent_ms)).await;
+        }
+        _ => {}
+    }
+}
+
+/// Chemin direct, côté appareil partagé : écoute sur les adresses locales le
+/// temps de la session, annonce ces adresses au spectateur (par le serveur),
+/// puis remet au rédacteur le flux qu'il ouvre. Garde la connexion ouverte
+/// jusqu'à ce qu'elle se ferme (ou que la session se termine).
+async fn offer_direct(
+    inner: Arc<Inner>,
+    session_id: String,
+    viewer: String,
+    out: mpsc::Sender<ScreenOut>,
+    path_tx: mpsc::Sender<(SendStream, RecvStream)>,
+) -> Result<()> {
+    let tls = inner.profile.client_tls()?;
+    let endpoint = relais_net::peer_endpoint("0.0.0.0:0".parse()?, &tls)?;
+    let port = endpoint.local_addr()?.port();
+    let addresses: Vec<String> = relais_net::local_addresses(port)
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+    if addresses.is_empty() {
+        return Ok(());
+    }
+    let token = relais_crypto::random_token().into_bytes();
+    out.send(ScreenOut::Offer(DirectOffer {
+        addresses,
+        token: token.clone(),
+    }))
+    .await?;
+    let deadline = tokio::time::Instant::now() + DIRECT_WAIT;
+    while let Ok(Some(incoming)) = tokio::time::timeout_at(deadline, endpoint.accept()).await {
+        let Ok(conn) = incoming.await else { continue };
+        // Seul le spectateur de cette session peut emprunter ce chemin.
+        if relais_net::peer_device(&conn).as_deref() != Some(viewer.as_str()) {
+            conn.close(0u32.into(), b"appareil inattendu");
+            continue;
+        }
+        let hello = tokio::time::timeout(Duration::from_secs(5), async {
+            let (send, mut recv) = conn.accept_bi().await?;
+            let message = read_message::<_, TunnelMessage>(&mut recv).await?;
+            anyhow::Ok((message, send, recv))
+        })
+        .await;
+        let Ok(Ok((Some(message), mut send, recv))) = hello else {
+            conn.close(0u32.into(), b"");
+            continue;
+        };
+        let valid = matches!(&message.body,
+            Some(tunnel_message::Body::DirectHello(h)) if h.session_id == session_id && h.token == token);
+        if !valid {
+            conn.close(0u32.into(), b"jeton invalide");
+            continue;
+        }
+        let accepted = TunnelMessage {
+            body: Some(tunnel_message::Body::Reply(TunnelReply {
+                ok: true,
+                ..Default::default()
+            })),
+        };
+        write_message(&mut send, &accepted).await?;
+        path_tx.send((send, recv)).await?;
+        conn.closed().await;
+        return Ok(());
+    }
+    Ok(())
+}
+
 /// Côté appareil partagé : session d'écran demandée par un spectateur.
 async fn serve_screen(
     inner: Arc<Inner>,
@@ -437,7 +555,7 @@ async fn serve_screen(
     lock(&inner.screens).insert(
         session_id.clone(),
         ScreenSession {
-            tx,
+            tx: tx.clone(),
             flow: flow.clone(),
         },
     );
@@ -458,15 +576,74 @@ async fn serve_screen(
         codecs,
     });
 
+    // Chemin direct (spectateurs récents seulement, qui savent s'y connecter).
+    let (path_tx, mut path_rx) = mpsc::channel::<(SendStream, RecvStream)>(1);
+    let direct_listener = (acks && inner.options.direct_screen).then(|| {
+        let (inner, session_id, viewer) = (inner.clone(), session_id.clone(), open.origin.clone());
+        let out = tx.clone();
+        tokio::spawn(async move {
+            if let Err(e) = offer_direct(inner, session_id, viewer, out, path_tx).await {
+                tracing::debug!("chemin direct indisponible : {e:#}");
+            }
+        })
+    });
+    drop(tx);
+    let mut direct_reader: Option<tokio::task::JoinHandle<()>> = None;
+
     let writer = async {
-        while let Some(out) = rx.recv().await {
-            let message = match out {
-                ScreenOut::Frame(frame) => TunnelMessage {
-                    body: Some(tunnel_message::Body::Frame(frame)),
+        let mut direct: Option<SendStream> = None;
+        loop {
+            let out = tokio::select! {
+                biased;
+                Some((direct_send, mut direct_recv)) = path_rx.recv() => {
+                    direct = Some(direct_send);
+                    lock(&flow).switch_path();
+                    let (task_inner, task_session, task_flow, task_pong) =
+                        (inner.clone(), session_id.clone(), flow.clone(), pong_tx.clone());
+                    direct_reader = Some(tokio::spawn(async move {
+                        while let Ok(Some(message)) =
+                            read_message::<_, TunnelMessage>(&mut direct_recv).await
+                        {
+                            on_viewer_message(&task_inner, &task_session, &task_flow, &task_pong, message)
+                                .await;
+                        }
+                    }));
+                    inner.emit(ClientEvent::ScreenPath {
+                        session_id: session_id.clone(),
+                        direct: true,
+                    });
+                    continue;
+                }
+                out = rx.recv() => match out {
+                    Some(out) => out,
+                    None => break,
                 },
-                ScreenOut::Pong(sent_ms) => TunnelMessage {
-                    body: Some(tunnel_message::Body::Pong(Ping { sent_ms })),
-                },
+            };
+            let (message, keyframe) = match out {
+                ScreenOut::Frame(frame) => {
+                    let keyframe = frame.keyframe;
+                    (
+                        TunnelMessage {
+                            body: Some(tunnel_message::Body::Frame(frame)),
+                        },
+                        keyframe,
+                    )
+                }
+                ScreenOut::Pong(sent_ms) => (
+                    TunnelMessage {
+                        body: Some(tunnel_message::Body::Pong(Ping { sent_ms })),
+                    },
+                    true,
+                ),
+                ScreenOut::Offer(offer) => {
+                    let message = TunnelMessage {
+                        body: Some(tunnel_message::Body::DirectOffer(offer)),
+                    };
+                    if write_message(&mut send, &message).await.is_err() {
+                        break;
+                    }
+                    continue;
+                }
                 ScreenOut::Reject(reason) => {
                     let _ = write_message(
                         &mut send,
@@ -478,43 +655,167 @@ async fn serve_screen(
                     break;
                 }
             };
+            if let Some(stream) = direct.as_mut() {
+                if write_message(stream, &message).await.is_ok() {
+                    continue;
+                }
+                // Chemin direct perdu : retour par le serveur, à partir d'une image clé.
+                direct = None;
+                lock(&flow).switch_path();
+                inner.emit(ClientEvent::ScreenPath {
+                    session_id: session_id.clone(),
+                    direct: false,
+                });
+                if !keyframe {
+                    continue;
+                }
+            }
             if write_message(&mut send, &message).await.is_err() {
                 break;
             }
+        }
+        if let Some(mut stream) = direct {
+            let _ = stream.finish();
         }
         let _ = send.finish();
     };
     let reader = async {
         while let Ok(Some(message)) = read_message::<_, TunnelMessage>(&mut recv).await {
-            match message.body {
-                Some(tunnel_message::Body::Input(input)) => inner.emit(ClientEvent::ScreenInput {
-                    session_id: session_id.clone(),
-                    input,
-                }),
-                Some(tunnel_message::Body::Settings(settings)) => {
-                    lock(&flow).set_latency(settings.latency_ms);
-                    inner.emit(ClientEvent::ScreenSettings {
-                        session_id: session_id.clone(),
-                        settings,
-                    })
-                }
-                Some(tunnel_message::Body::Ack(ack)) => lock(&flow).ack(ack.seq, Instant::now()),
-                Some(tunnel_message::Body::KeyframeRequest(_)) => lock(&flow).request_keyframe(),
-                // Répondu dans l'ordre des images déjà en file : mesure la latence réelle.
-                Some(tunnel_message::Body::Ping(ping)) => {
-                    let _ = pong_tx.send(ScreenOut::Pong(ping.sent_ms)).await;
-                }
-                _ => {}
-            }
+            on_viewer_message(&inner, &session_id, &flow, &pong_tx, message).await;
         }
     };
-    // La session se termine dès qu'un des deux sens s'arrête.
+    // La session se termine dès qu'un des deux sens du tunnel relayé s'arrête.
     tokio::select! {
         _ = writer => {}
         _ = reader => {}
     }
+    for task in [direct_listener, direct_reader].into_iter().flatten() {
+        task.abort();
+    }
     lock(&inner.screens).remove(&session_id);
     inner.emit(ClientEvent::ScreenStopped { session_id });
+}
+
+/// Remise des images au spectateur, quel que soit le chemin : les images plus
+/// anciennes que la dernière remise (arrivées en retard par l'autre chemin)
+/// sont ignorées.
+#[derive(Clone)]
+struct Delivery {
+    events: mpsc::Sender<ViewerEvent>,
+    acks: mpsc::WeakSender<tunnel_message::Body>,
+    last_seq: Arc<AtomicU64>,
+}
+
+impl Delivery {
+    /// `false` : le spectateur ne lit plus (session terminée).
+    async fn frame(&self, frame: ScreenFrame) -> bool {
+        let seq = frame.seq;
+        if seq > 0 && self.last_seq.fetch_max(seq, Ordering::AcqRel) >= seq {
+            return true;
+        }
+        if self.events.send(ViewerEvent::Frame(frame)).await.is_err() {
+            return false;
+        }
+        // Accusé une fois l'image remise au décodeur : un décodage trop lent
+        // compte aussi comme du retard.
+        if seq > 0
+            && let Some(tx) = self.acks.upgrade()
+        {
+            let _ = tx.try_send(tunnel_message::Body::Ack(FrameAck { seq }));
+        }
+        true
+    }
+
+    fn pong(&self, pong: &Ping) {
+        let rtt = (now_ms() - pong.sent_ms).clamp(0, i64::from(u32::MAX)) as u32;
+        let _ = self.events.try_send(ViewerEvent::Latency(rtt));
+    }
+}
+
+/// Chemin direct, côté spectateur : essaie les adresses annoncées en parallèle ;
+/// la première qui répond (même réseau) porte ensuite la vidéo et les gestes.
+async fn go_direct(
+    tls: ClientTls,
+    target: String,
+    session_id: String,
+    offer: DirectOffer,
+    delivery: Delivery,
+    direct_tx: mpsc::Sender<SendStream>,
+) {
+    let Ok(endpoint) = Endpoint::client(SocketAddr::from(([0, 0, 0, 0], 0))) else {
+        return;
+    };
+    let mut attempts = tokio::task::JoinSet::new();
+    for address in offer
+        .addresses
+        .iter()
+        .filter_map(|a| a.parse::<SocketAddr>().ok())
+        .filter(SocketAddr::is_ipv4)
+    {
+        let (endpoint, tls, target) = (endpoint.clone(), tls.clone(), target.clone());
+        attempts.spawn(async move {
+            relais_net::connect_peer(&endpoint, address, &tls, &target, DIRECT_CONNECT_TIMEOUT)
+                .await
+        });
+    }
+    let conn = loop {
+        match attempts.join_next().await {
+            Some(Ok(Ok(conn))) => break conn,
+            Some(_) => continue,
+            None => {
+                tracing::debug!("écran : pas de chemin direct, tout passe par le serveur");
+                return;
+            }
+        }
+    };
+    attempts.abort_all();
+    let opened = tokio::time::timeout(Duration::from_secs(5), async {
+        let (mut send, mut recv) = conn.open_bi().await?;
+        let hello = TunnelMessage {
+            body: Some(tunnel_message::Body::DirectHello(DirectHello {
+                session_id,
+                token: offer.token,
+            })),
+        };
+        write_message(&mut send, &hello).await?;
+        let reply = read_message::<_, TunnelMessage>(&mut recv).await?;
+        let accepted = matches!(
+            reply,
+            Some(TunnelMessage {
+                body: Some(tunnel_message::Body::Reply(TunnelReply { ok: true, .. }))
+            })
+        );
+        anyhow::ensure!(accepted, "chemin direct refusé");
+        anyhow::Ok((send, recv))
+    })
+    .await;
+    let Ok(Ok((send, mut recv))) = opened else {
+        return;
+    };
+    if direct_tx.send(send).await.is_err() {
+        return;
+    }
+    tracing::debug!("écran : chemin direct établi ({})", conn.remote_address());
+    let _ = delivery
+        .events
+        .send(ViewerEvent::Path { direct: true })
+        .await;
+    while let Ok(Some(message)) = read_message::<_, TunnelMessage>(&mut recv).await {
+        match message.body {
+            Some(tunnel_message::Body::Frame(frame)) => {
+                if !delivery.frame(frame).await {
+                    return;
+                }
+            }
+            Some(tunnel_message::Body::Pong(pong)) => delivery.pong(&pong),
+            _ => {}
+        }
+    }
+    // Chemin direct perdu : l'appareil repasse par le serveur.
+    let _ = delivery
+        .events
+        .send(ViewerEvent::Path { direct: false })
+        .await;
 }
 
 impl Client {
@@ -656,50 +957,85 @@ impl Client {
         // File courte : le spectateur saute les images en retard (voir `try_next`).
         let (events_tx, events) = mpsc::channel(4);
         let (control_tx, mut control_rx) = mpsc::channel::<tunnel_message::Body>(128);
-        // Accusés de réception : référence faible, pour que la session se
-        // termine quand l'interface lâche sa commande.
-        let acks = control_tx.downgrade();
+        let delivery = Delivery {
+            events: events_tx,
+            // Accusés de réception : référence faible, pour que la session se
+            // termine quand l'interface lâche sa commande.
+            acks: control_tx.downgrade(),
+            last_seq: Arc::new(AtomicU64::new(0)),
+        };
+        // Flux d'envoi du chemin direct, une fois établi.
+        let (direct_tx, mut direct_rx) = mpsc::channel::<SendStream>(1);
+        let direct = self
+            .inner
+            .options
+            .direct_screen
+            .then(|| self.inner.profile.client_tls().ok())
+            .flatten()
+            .map(|tls| (tls, target.to_owned(), open.tunnel_id.clone()));
 
         tokio::spawn(async move {
+            let mut attempt: Option<tokio::task::JoinHandle<()>> = None;
             let reason = loop {
                 match read_message::<_, TunnelMessage>(&mut recv).await {
-                    Ok(Some(TunnelMessage {
-                        body: Some(tunnel_message::Body::Frame(frame)),
-                    })) => {
-                        let seq = frame.seq;
-                        if events_tx.send(ViewerEvent::Frame(frame)).await.is_err() {
-                            break None;
+                    Ok(Some(message)) => match message.body {
+                        Some(tunnel_message::Body::Frame(frame)) => {
+                            if !delivery.frame(frame).await {
+                                break None;
+                            }
                         }
-                        // Accusé une fois l'image remise au décodeur : un décodage
-                        // trop lent compte aussi comme du retard.
-                        if seq > 0
-                            && let Some(tx) = acks.upgrade()
-                        {
-                            let _ = tx.try_send(tunnel_message::Body::Ack(FrameAck { seq }));
+                        Some(tunnel_message::Body::Pong(pong)) => delivery.pong(&pong),
+                        Some(tunnel_message::Body::Reply(reply)) if !reply.ok => {
+                            break Some(reply.error);
                         }
-                    }
-                    Ok(Some(TunnelMessage {
-                        body: Some(tunnel_message::Body::Pong(pong)),
-                    })) => {
-                        let rtt = (now_ms() - pong.sent_ms).clamp(0, i64::from(u32::MAX)) as u32;
-                        let _ = events_tx.try_send(ViewerEvent::Latency(rtt));
-                    }
-                    Ok(Some(TunnelMessage {
-                        body: Some(tunnel_message::Body::Reply(reply)),
-                    })) if !reply.ok => break Some(reply.error),
-                    Ok(Some(_)) => {}
+                        Some(tunnel_message::Body::DirectOffer(offer)) => {
+                            if let (Some((tls, target, session)), None) = (&direct, &attempt) {
+                                attempt = Some(tokio::spawn(go_direct(
+                                    tls.clone(),
+                                    target.clone(),
+                                    session.clone(),
+                                    offer,
+                                    delivery.clone(),
+                                    direct_tx.clone(),
+                                )));
+                            }
+                        }
+                        _ => {}
+                    },
                     Ok(None) => break None,
                     Err(e) => break Some(e.to_string()),
                 }
             };
-            let _ = events_tx.send(ViewerEvent::Ended(reason)).await;
+            if let Some(task) = attempt {
+                task.abort();
+            }
+            let _ = delivery.events.send(ViewerEvent::Ended(reason)).await;
         });
         tokio::spawn(async move {
-            while let Some(body) = control_rx.recv().await {
-                let message = TunnelMessage { body: Some(body) };
-                if write_message(&mut send, &message).await.is_err() {
-                    return;
+            let mut direct: Option<SendStream> = None;
+            loop {
+                tokio::select! {
+                    biased;
+                    Some(stream) = direct_rx.recv() => direct = Some(stream),
+                    body = control_rx.recv() => {
+                        let Some(body) = body else { break };
+                        let message = TunnelMessage { body: Some(body) };
+                        // Gestes et réglages par le chemin direct s'il existe,
+                        // sinon (ou s'il vient de tomber) par le serveur.
+                        if let Some(stream) = direct.as_mut() {
+                            if write_message(stream, &message).await.is_ok() {
+                                continue;
+                            }
+                            direct = None;
+                        }
+                        if write_message(&mut send, &message).await.is_err() {
+                            return;
+                        }
+                    }
                 }
+            }
+            if let Some(mut stream) = direct {
+                let _ = stream.finish();
             }
             let _ = send.finish();
         });

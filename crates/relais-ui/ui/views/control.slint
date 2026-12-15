@@ -6,6 +6,40 @@ import { AppState } from "../state.slint";
 import { AppIcons } from "../icons.slint";
 import { PageHeader, EmptyState, VScroll } from "../widgets.slint";
 
+// Chemin de la session : direct (même réseau) ou par le serveur.
+component PathChip {
+    in property <bool> direct;
+    height: 32px;
+    width: path_layout.preferred_width;
+    horizontal_stretch: 0;
+
+    Rectangle {
+        border_radius: 8px;
+        border_width: 1px;
+        border_color: MaterialPalette.outline_variant;
+        background: root.direct ? MaterialPalette.secondary_container : MaterialPalette.surface_container_low;
+    }
+    path_layout := HorizontalLayout {
+        padding_left: 10px;
+        padding_right: 14px;
+        spacing: 8px;
+        alignment: center;
+        Icon {
+            y: (parent.height - self.height) / 2;
+            width: 18px;
+            height: 18px;
+            source: root.direct ? AppIcons.wifi : AppIcons.dns;
+            colorize: root.direct ? MaterialPalette.on_secondary_container : MaterialPalette.on_surface_variant;
+        }
+        MaterialText {
+            vertical_alignment: center;
+            text: root.direct ? "Direct · même réseau" : "Via le serveur";
+            style: MaterialTypography.label_large;
+            color: root.direct ? MaterialPalette.on_secondary_container : MaterialPalette.on_surface_variant;
+        }
+    }
+}
+
 // Libellé d'un réglage de la carte « Flux vidéo ».
 component SettingLabel inherits MaterialText {
     style: MaterialTypography.label_medium;
@@ -233,13 +267,22 @@ export component ControlView {
         PageHeader {
             title: "Contrôle à distance";
             subtitle: AppState.phone_id == "" ? "Aucun téléphone appairé" : AppState.phone_name;
-            if AppState.screen_active : VerticalLayout {
-                alignment: center;
-                TonalButton {
-                    text: "Arrêter";
-                    icon: AppIcons.stop_circle;
-                    clicked => {
-                        AppState.screen_stop();
+            if AppState.screen_active : HorizontalLayout {
+                spacing: 12px;
+                VerticalLayout {
+                    alignment: center;
+                    PathChip {
+                        direct: AppState.screen_direct;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    TonalButton {
+                        text: "Arrêter";
+                        icon: AppIcons.stop_circle;
+                        clicked => {
+                            AppState.screen_stop();
+                        }
                     }
                 }
             }

@@ -263,6 +263,8 @@ export global AppState {
     in-out property <bool> screen_game_mode;
     // Format, définition, images par seconde reçues, débit, latence aller-retour.
     in property <string> screen_stats;
+    // Session en direct (même réseau) plutôt que par le serveur.
+    in property <bool> screen_direct;
     callback screen_set_image(resolution: int, fps: int, bitrate: int, latency: int);
     callback screen_set_codec(choice: int);
     callback screen_set_game_mode(enabled: bool);

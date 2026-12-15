@@ -120,6 +120,7 @@ impl Core {
                 .iter()
                 .map(|f| (*f).to_owned())
                 .collect(),
+            direct_screen: true,
         };
         let client = {
             let _guard = self.runtime.enter();
@@ -202,6 +203,10 @@ impl Core {
                             );
                             sink.on_event("screen_input", &data);
                         }
+                    }
+                    Ok(ClientEvent::ScreenPath { session_id, direct }) => {
+                        let data = json!({ "sessionId": session_id, "direct": direct });
+                        sink.on_event("screen_path", &data.to_string());
                     }
                     Ok(ClientEvent::ScreenStopped { session_id }) => {
                         let data = json!({ "sessionId": session_id });
