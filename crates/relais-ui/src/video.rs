@@ -74,7 +74,10 @@ pub fn decode_jpeg(data: &[u8], fit: (u32, u32)) -> Option<Picture> {
         for (dx, &(x0, x1)) in xs.iter().enumerate() {
             let mut sum = [0u32; 4];
             for row in y0..y1 {
-                for px in pixels[(row * w + x0) * 4..(row * w + x1) * 4].chunks_exact(4) {
+                for px in pixels[(row * w + x0) * 4..(row * w + x1) * 4]
+                    .as_chunks::<4>()
+                    .0
+                {
                     for (s, &c) in sum.iter_mut().zip(px) {
                         *s += u32::from(c);
                     }
@@ -306,7 +309,9 @@ pub(crate) fn yuv420_to_rgba(p: Planes<'_>, m: Matrix, (dw, dh): (usize, usize),
     for (dy, &(y0, y1)) in spans(h, dh).iter().enumerate() {
         let (cy0, cy1) = (y0 / 2, y1.div_ceil(2).clamp(y0 / 2 + 1, ch));
         let out_row = &mut out[dy * dw * 4..][..dw * 4];
-        for ((px, &(x0, x1)), &(cx0, cx1)) in out_row.chunks_exact_mut(4).zip(&xs).zip(&cxs) {
+        for ((px, &(x0, x1)), &(cx0, cx1)) in
+            out_row.as_chunks_mut::<4>().0.iter_mut().zip(&xs).zip(&cxs)
+        {
             let (yv, cu, cv) = if x1 - x0 == 1 && y1 - y0 == 1 {
                 // Taille réelle : un pixel source par pixel de sortie.
                 let c = y0 / 2 * p.c_stride + x0 / 2;
@@ -523,7 +528,9 @@ mod tests {
         let grey = planes(&[126; 4], &[128], &[128], (2, 2));
         yuv420_to_rgba(grey, Matrix::BT601, (2, 2), &mut out);
         assert!(
-            out.chunks(4)
+            out.as_chunks::<4>()
+                .0
+                .iter()
                 .all(|px| px[0].abs_diff(128) <= 1 && px[3] == 255),
             "{out:?}"
         );

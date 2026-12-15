@@ -86,6 +86,10 @@ jobs:
           choco install nasm -y --no-progress
           "C:\Program Files\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
       - name: Compilation
+        # OpenH264 : son assembleur ne se lie pas avec MSVC (bogue de openh264-sys2) ;
+        # version C sous Windows. rav1d garde le sien.
+        env:
+          OPENH264_NO_ASM: "1"
         run: cargo build --release --locked -p relais-desktop
       - name: Inno Setup
         run: choco install innosetup -y --no-progress
