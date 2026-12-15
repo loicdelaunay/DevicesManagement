@@ -102,7 +102,7 @@ component ImageSettings inherits OutlinedCard {
         }
         SettingLabel { text: "Format (session suivante)"; }
         SegmentedButton {
-            items: [{ text: "Auto (AV1 si possible)" }, { text: "H.264" }];
+            items: [{ text: "Auto (meilleur format)" }, { text: "H.264" }];
             current_index: AppState.screen_codec;
             index_changed(i) => {
                 AppState.screen_set_codec(i);

@@ -126,7 +126,8 @@ Installation : `adb install -r app-debug.apk`, ou copie du fichier sur le télé
   Carte « Flux vidéo » : définition (720p, 1080p, native), images par seconde (30, 60, 120), débit
   (4 à 32 Mbit/s), latence (minimale : images sautées dès que le réseau ralentit ; fluide : tolère un
   réseau lent) et mode jeu (doigt transmis en continu). Format : AV1 si le téléphone a un encodeur AV1
-  matériel, sinon H.264 ; images JPEG avec les anciennes versions. La ligne sous l'écran indique le
+  matériel, sinon H.264 (sur un Mac à puce Apple, H.264 de préférence : il y décode plus vite) ; images
+  JPEG avec les anciennes versions. La ligne sous l'écran indique le
   format, la définition, les images par seconde, le débit et la latence aller-retour.
   Chemin : si le téléphone et le PC sont sur le même réseau, la vidéo et les gestes passent directement
   de l'un à l'autre (QUIC chiffré, certificats de la flotte des deux côtés, jeton à usage unique) ;

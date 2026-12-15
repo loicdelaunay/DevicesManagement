@@ -544,7 +544,7 @@ mod tests {
         let auto = codecs_for(0);
         assert_eq!(auto.last(), Some(&codec::JPEG));
         assert!(!codecs_for(1).contains(&codec::AV1));
-        #[cfg(feature = "video")]
+        #[cfg(all(feature = "video", target_arch = "x86_64"))]
         {
             assert_eq!(auto, [codec::AV1, codec::H264, codec::JPEG]);
             assert_eq!(codecs_for(1), [codec::H264, codec::JPEG]);

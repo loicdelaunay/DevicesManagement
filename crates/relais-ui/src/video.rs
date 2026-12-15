@@ -15,11 +15,17 @@ use zune_jpeg::zune_core::options::DecoderOptions;
 
 pub(crate) type Picture = SharedPixelBuffer<Rgba8Pixel>;
 
-/// Formats que cet appareil sait décoder, du préféré au moins bon.
+/// Formats que cet appareil sait décoder, du préféré au moins bon. L'AV1
+/// n'est préféré que là où son décodeur est optimisé (x86_64) ; ailleurs
+/// (Mac à puce Apple), le H.264 décode plus vite.
 pub(crate) fn supported_codecs() -> &'static [&'static str] {
-    #[cfg(feature = "video")]
+    #[cfg(all(feature = "video", target_arch = "x86_64"))]
     {
         &[codec::AV1, codec::H264, codec::JPEG]
+    }
+    #[cfg(all(feature = "video", not(target_arch = "x86_64")))]
+    {
+        &[codec::H264, codec::AV1, codec::JPEG]
     }
     #[cfg(not(feature = "video"))]
     {
