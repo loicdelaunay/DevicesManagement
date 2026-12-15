@@ -4,8 +4,11 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.graphics.Path
+import android.graphics.PointF
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -17,6 +20,39 @@ import org.json.JSONObject
  * une session acceptée sur le téléphone et ne lit pas le contenu des écrans.
  */
 class RemoteControlService : AccessibilityService() {
+    private val main = Handler(Looper.getMainLooper())
+
+    // Mode jeu : un doigt posé en continu, fait de traits courts enchaînés.
+    // Un seul trait à la fois ; les déplacements arrivés entre-temps sont regroupés.
+    private var touchStroke: GestureDescription.StrokeDescription? = null
+    private var touchAt = PointF()
+    private var inFlight = false
+    private var pendingMove: PointF? = null
+    private var pendingUp: PointF? = null
+
+    private val segmentDone = object : GestureResultCallback() {
+        override fun onCompleted(gestureDescription: GestureDescription?) {
+            inFlight = false
+            pendingUp?.let {
+                pendingUp = null
+                pendingMove = null
+                continueTo(it, keepDown = false)
+                return
+            }
+            pendingMove?.let {
+                pendingMove = null
+                continueTo(it, keepDown = true)
+            }
+        }
+
+        override fun onCancelled(gestureDescription: GestureDescription?) {
+            inFlight = false
+            touchStroke = null
+            pendingMove = null
+            pendingUp = null
+        }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
@@ -47,6 +83,57 @@ class RemoteControlService : AccessibilityService() {
             )
             "global" -> globalAction(input.optString("action"))
             "text" -> typeText(input.optString("text"))
+            "touch" -> {
+                val (w, h) = screenSize()
+                val p = PointF(
+                    (input.getDouble("x").coerceIn(0.0, 1.0) * (w - 1)).toFloat(),
+                    (input.getDouble("y").coerceIn(0.0, 1.0) * (h - 1)).toFloat(),
+                )
+                val action = input.optString("action")
+                main.post { touch(action, p) }
+            }
+        }
+    }
+
+    /** Mode jeu (fil principal) : doigt posé, déplacé, levé. */
+    private fun touch(action: String, p: PointF) {
+        when (action) {
+            "down" -> {
+                pendingMove = null
+                pendingUp = null
+                touchAt = p
+                val path = Path().apply {
+                    moveTo(p.x, p.y)
+                    lineTo(p.x, p.y)
+                }
+                dispatchSegment(GestureDescription.StrokeDescription(path, 0, SEGMENT_MS, true), keepDown = true)
+            }
+            "move" -> if (touchStroke != null) {
+                if (inFlight) pendingMove = p else continueTo(p, keepDown = true)
+            }
+            "up" -> if (touchStroke != null) {
+                if (inFlight) pendingUp = p else continueTo(p, keepDown = false)
+            }
+        }
+    }
+
+    private fun continueTo(p: PointF, keepDown: Boolean) {
+        val previous = touchStroke ?: return
+        val path = Path().apply {
+            moveTo(touchAt.x, touchAt.y)
+            lineTo(p.x, p.y)
+        }
+        touchAt = p
+        dispatchSegment(previous.continueStroke(path, 0, SEGMENT_MS, keepDown), keepDown)
+    }
+
+    private fun dispatchSegment(stroke: GestureDescription.StrokeDescription, keepDown: Boolean) {
+        touchStroke = if (keepDown) stroke else null
+        inFlight = true
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        if (!dispatchGesture(gesture, segmentDone, main)) {
+            inFlight = false
+            touchStroke = null
         }
     }
 
@@ -118,6 +205,9 @@ class RemoteControlService : AccessibilityService() {
     }
 
     companion object {
+        /** Durée d'un trait du mode jeu : ~1 image à 60 Hz. */
+        private const val SEGMENT_MS = 16L
+
         @Volatile
         var instance: RemoteControlService? = null
             private set

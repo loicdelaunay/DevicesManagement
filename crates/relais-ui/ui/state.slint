@@ -169,6 +169,8 @@ export global AppState {
     in property <string> screen_status;
     // Largeur / hauteur des images reçues.
     in property <float> screen_aspect: 0.45;
+    // Taille de l'écran du téléphone à l'affichage (images réduites à cette taille).
+    callback screen_view_size(width: length, height: length);
 
     // Presse-papiers partagé
     in-out property <bool> clipboard_sync;
@@ -250,6 +252,22 @@ export global AppState {
     callback screen_swipe(x1: float, y1: float, x2: float, y2: float, duration_ms: int);
     callback screen_action(action: string);
     callback screen_text(text: string);
+    // Réglages du flux (indices : 720p/1080p/native, 30/60/120 i/s, 4/8/16/32 Mbit/s,
+    // latence minimale/normale/fluide) et mode jeu (toucher continu), modifiables
+    // pendant la session ; format (auto/H.264), pour la session suivante.
+    in-out property <int> screen_resolution: 1;
+    in-out property <int> screen_fps: 1;
+    in-out property <int> screen_bitrate: 1;
+    in-out property <int> screen_latency: 1;
+    in-out property <int> screen_codec: 0;
+    in-out property <bool> screen_game_mode;
+    // Format, définition, images par seconde reçues, débit, latence aller-retour.
+    in property <string> screen_stats;
+    callback screen_set_image(resolution: int, fps: int, bitrate: int, latency: int);
+    callback screen_set_codec(choice: int);
+    callback screen_set_game_mode(enabled: bool);
+    // Mode jeu : 0 doigt posé, 1 déplacé, 2 levé (coordonnées normalisées).
+    callback screen_touch(action: int, x: float, y: float);
 
     callback set_clipboard_sync(enabled: bool);
     callback send_clipboard();

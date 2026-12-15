@@ -1,10 +1,114 @@
 import {
     MaterialPalette, MaterialTypography, MaterialText, Icon, FilledButton, TonalButton, IconButton,
-    TextField, CircularProgressIndicator, OutlinedCard,
+    TextField, CircularProgressIndicator, OutlinedCard, SegmentedButton, Switch,
 } from "@material";
 import { AppState } from "../state.slint";
 import { AppIcons } from "../icons.slint";
-import { PageHeader, EmptyState } from "../widgets.slint";
+import { PageHeader, EmptyState, VScroll } from "../widgets.slint";
+
+// Libellé d'un réglage de la carte « Flux vidéo ».
+component SettingLabel inherits MaterialText {
+    style: MaterialTypography.label_medium;
+    color: MaterialPalette.on_surface_variant;
+}
+
+// Réglages du flux : définition, images par seconde, débit, latence, format,
+// mode jeu. Modifiables pendant la session (appliqués tout de suite par le
+// téléphone), sauf le format (session suivante).
+component ImageSettings inherits OutlinedCard {
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        MaterialText {
+            text: "Flux vidéo";
+            style: MaterialTypography.title_small;
+            color: MaterialPalette.on_surface;
+        }
+        SettingLabel { text: "Définition"; }
+        SegmentedButton {
+            items: [{ text: "720p" }, { text: "1080p" }, { text: "Native" }];
+            current_index: AppState.screen_resolution;
+            index_changed(i) => {
+                AppState.screen_set_image(i, AppState.screen_fps, AppState.screen_bitrate, AppState.screen_latency);
+            }
+        }
+        SettingLabel { text: "Images par seconde"; }
+        SegmentedButton {
+            items: [{ text: "30" }, { text: "60" }, { text: "120" }];
+            current_index: AppState.screen_fps;
+            index_changed(i) => {
+                AppState.screen_set_image(AppState.screen_resolution, i, AppState.screen_bitrate, AppState.screen_latency);
+            }
+        }
+        SettingLabel { text: "Débit (Mbit/s) : qualité de l'image"; }
+        SegmentedButton {
+            items: [{ text: "4" }, { text: "8" }, { text: "16" }, { text: "32" }];
+            current_index: AppState.screen_bitrate;
+            index_changed(i) => {
+                AppState.screen_set_image(AppState.screen_resolution, AppState.screen_fps, i, AppState.screen_latency);
+            }
+        }
+        SettingLabel { text: "Latence"; }
+        SegmentedButton {
+            items: [{ text: "Minimale" }, { text: "Normale" }, { text: "Fluide" }];
+            current_index: AppState.screen_latency;
+            index_changed(i) => {
+                AppState.screen_set_image(AppState.screen_resolution, AppState.screen_fps, AppState.screen_bitrate, i);
+            }
+        }
+        MaterialText {
+            text: AppState.screen_latency == 0
+                ? "Images sautées dès que le réseau ralentit : le moins de décalage, pour jouer."
+                : AppState.screen_latency == 1
+                ? "Compromis entre décalage et images sautées."
+                : "Tolère un réseau lent : image plus régulière, mais plus de décalage.";
+            wrap: word_wrap;
+            style: MaterialTypography.body_small;
+            color: MaterialPalette.on_surface_variant;
+        }
+        SettingLabel { text: "Format (session suivante)"; }
+        SegmentedButton {
+            items: [{ text: "Auto (AV1 si possible)" }, { text: "H.264" }];
+            current_index: AppState.screen_codec;
+            index_changed(i) => {
+                AppState.screen_set_codec(i);
+            }
+        }
+        HorizontalLayout {
+            spacing: 8px;
+            VerticalLayout {
+                alignment: center;
+                horizontal_stretch: 1;
+                MaterialText {
+                    text: "Mode jeu";
+                    style: MaterialTypography.body_large;
+                    color: MaterialPalette.on_surface;
+                }
+                MaterialText {
+                    text: "Doigt transmis en continu (joystick, glisser).";
+                    wrap: word_wrap;
+                    style: MaterialTypography.body_small;
+                    color: MaterialPalette.on_surface_variant;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                Switch {
+                    checked: AppState.screen_game_mode;
+                    checked_state_changed(checked) => {
+                        AppState.screen_set_game_mode(checked);
+                    }
+                }
+            }
+        }
+        if AppState.screen_stats != "" : MaterialText {
+            text: AppState.screen_stats;
+            wrap: word_wrap;
+            style: MaterialTypography.label_large;
+            color: MaterialPalette.primary;
+        }
+    }
+}
 
 // Écran du téléphone : affichage et gestes (clic = appui, glisser = balayage,
 // appui long, molette = défilement).
@@ -16,6 +120,18 @@ component PhoneScreen {
     property <length> down_x;
     property <length> down_y;
     property <bool> long_sent;
+
+    // Taille affichée : les images sont réduites à cette taille avant d'arriver
+    // ici (moins de calcul que de les réduire à chaque dessin).
+    init => {
+        AppState.screen_view_size(self.frame_width, self.frame_height);
+    }
+    changed frame_width => {
+        AppState.screen_view_size(self.frame_width, self.frame_height);
+    }
+    changed frame_height => {
+        AppState.screen_view_size(self.frame_width, self.frame_height);
+    }
 
     function nx(px: length) -> float {
         return clamp((px - root.frame_x) / root.frame_width, 0, 1);
@@ -65,6 +181,16 @@ component PhoneScreen {
         height: root.frame_height;
         mouse_cursor: crosshair;
         pointer_event(event) => {
+            // Mode jeu : le doigt est transmis tel quel (posé, déplacé, levé).
+            if AppState.screen_game_mode && event.button == PointerEventButton.left {
+                if event.kind == PointerEventKind.down {
+                    AppState.screen_touch(0, root.nx(self.mouse_x + root.frame_x), root.ny(self.mouse_y + root.frame_y));
+                }
+                if event.kind == PointerEventKind.up {
+                    AppState.screen_touch(2, root.nx(self.mouse_x + root.frame_x), root.ny(self.mouse_y + root.frame_y));
+                }
+                return;
+            }
             if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
                 root.down_x = self.mouse_x + root.frame_x;
                 root.down_y = self.mouse_y + root.frame_y;
@@ -85,6 +211,10 @@ component PhoneScreen {
             }
         }
         moved => {
+            if AppState.screen_game_mode {
+                AppState.screen_touch(1, root.nx(self.mouse_x + root.frame_x), root.ny(self.mouse_y + root.frame_y));
+                return;
+            }
             if abs(self.mouse_x + root.frame_x - root.down_x) > 8px || abs(self.mouse_y + root.frame_y - root.down_y) > 8px {
                 long_press_timer.running = false;
             }
@@ -115,19 +245,29 @@ export component ControlView {
             }
         }
 
-        if !AppState.screen_active : EmptyState {
+        // Défilement : sur une fenêtre basse, tous les réglages restent accessibles.
+        if !AppState.screen_active : VScroll {
             vertical_stretch: 1;
-            icon: AppIcons.screen_share;
-            title: "Piloter le téléphone";
-            text: !AppState.phone_remote_control ? "Le contrôle à distance est coupé sur le téléphone (Paramètres › Synchronisation de l'application du téléphone)." : AppState.screen_status != "" ? AppState.screen_status : "Affichez l'écran du téléphone et contrôlez-le à la souris et au clavier. Le téléphone demande votre accord à chaque session ; le service d'accessibilité Relais doit être activé pour les gestes.";
-            HorizontalLayout {
-                alignment: center;
-                FilledButton {
-                    text: "Démarrer";
-                    icon: AppIcons.play_arrow;
-                    enabled: AppState.phone_id != "" && AppState.phone_online && AppState.phone_remote_control;
-                    clicked => {
-                        AppState.screen_start();
+            EmptyState {
+                icon: AppIcons.screen_share;
+                title: "Piloter le téléphone";
+                text: !AppState.phone_remote_control ? "Le contrôle à distance est coupé sur le téléphone (Paramètres › Synchronisation de l'application du téléphone)." : AppState.screen_status != "" ? AppState.screen_status : "Affichez l'écran du téléphone et contrôlez-le à la souris et au clavier. Le téléphone demande votre accord à chaque session ; le service d'accessibilité Relais doit être activé pour les gestes.";
+                HorizontalLayout {
+                    alignment: center;
+                    FilledButton {
+                        text: "Démarrer";
+                        icon: AppIcons.play_arrow;
+                        enabled: AppState.phone_id != "" && AppState.phone_online && AppState.phone_remote_control;
+                        clicked => {
+                            AppState.screen_start();
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    padding_top: 8px;
+                    ImageSettings {
+                        width: 370px;
                     }
                 }
             }
@@ -165,10 +305,16 @@ export component ControlView {
             }
 
             // Commandes
-            VerticalLayout {
-                width: 260px;
+            VScroll {
+                width: 370px;
+                VerticalLayout {
+                width: parent.width;
+                // Marges : les bordures des cartes ne sont pas rognées par le défilement.
+                padding_left: 2px;
+                padding_right: 8px;
                 spacing: 12px;
                 alignment: start;
+                ImageSettings { }
                 OutlinedCard {
                     VerticalLayout {
                         padding: 12px;
@@ -240,11 +386,12 @@ export component ControlView {
                     }
                 }
                 MaterialText {
-                    text: "Clic : appui · glisser : balayage · maintenir : appui long · molette : défiler.";
+                    text: AppState.screen_game_mode ? "Mode jeu : le doigt suit la souris tant que le bouton est enfoncé." : "Clic : appui · glisser : balayage · maintenir : appui long · molette : défiler.";
                     wrap: word_wrap;
                     overflow: clip;
                     style: MaterialTypography.body_small;
                     color: MaterialPalette.on_surface_variant;
+                }
                 }
             }
         }

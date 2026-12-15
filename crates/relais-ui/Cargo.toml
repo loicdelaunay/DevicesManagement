@@ -21,6 +21,14 @@ toml.workspace = true
 chrono.workspace = true
 qrcode.workspace = true
 zune-jpeg.workspace = true
+openh264 = { workspace = true, optional = true }
+rav1d = { workspace = true, optional = true }
+libc = { workspace = true, optional = true }
+
+[features]
+# Décodage vidéo (AV1, H.264) du partage d'écran : ordinateurs. Sans elle,
+# seules les images JPEG sont affichées (Android, qui ne regarde pas d'écran).
+video = ["dep:openh264", "dep:rav1d", "dep:libc"]
 
 # Un backend est nécessaire pour les images SVG embarquées : winit sur ordinateur,
 # android-activity sur Android.
@@ -32,3 +40,7 @@ slint = { workspace = true, features = ["backend-android-activity-06"] }
 
 [build-dependencies]
 slint-build.workspace = true
+
+[dev-dependencies]
+# Tests du décodeur AV1 avec un flux réel.
+rav1e.workspace = true

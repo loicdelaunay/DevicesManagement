@@ -11,7 +11,9 @@
 
 mod tunnels;
 
-pub use tunnels::{ScreenViewer, TransferProgress, ViewerEvent};
+pub use tunnels::{
+    FramePush, ScreenControl, ScreenViewer, TransferProgress, ViewerEvent, WeakScreenControl,
+};
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -108,8 +110,16 @@ pub enum ClientEvent {
     ScreenRequested {
         session_id: String,
         from: String,
-        max_width: u32,
-        fps: u32,
+        /// Définition, images par seconde, qualité, débit et latence demandés (0 = défaut).
+        settings: relais_proto::StreamSettings,
+        /// Formats que le spectateur sait décoder, du préféré au moins bon
+        /// (voir [`relais_proto::codec`]) ; toujours au moins `jpeg`.
+        codecs: Vec<String>,
+    },
+    /// Le spectateur change les réglages de la session en cours.
+    ScreenSettings {
+        session_id: String,
+        settings: relais_proto::StreamSettings,
     },
     /// Geste ou saisie envoyé par l'appareil qui regarde l'écran.
     ScreenInput {
@@ -164,7 +174,7 @@ struct Inner {
     /// Dossiers partagé et de réception.
     files: Mutex<tunnels::FileSettings>,
     /// Sessions d'écran servies par cet appareil : identifiant → file des images.
-    screens: Mutex<HashMap<String, mpsc::Sender<tunnels::ScreenOut>>>,
+    screens: Mutex<HashMap<String, tunnels::ScreenSession>>,
     /// Fonctions coupées par l'utilisateur sur cet appareil.
     disabled: Mutex<HashSet<String>>,
     /// Version du serveur et dernière version publiée qu'il connaît.

@@ -313,8 +313,9 @@ message PairingLink {
 //   fs.list  : → TunnelOpen{path}            ← TunnelReply{listing}
 //   fs.fetch : → TunnelOpen{path}            ← TunnelReply{size,name} puis octets
 //   fs.push  : → TunnelOpen{name,size} + octets   ← TunnelReply{name}
-//   screen   : → TunnelOpen{max_width,fps}   ← TunnelMessage{reply|frame}…
-//              → TunnelMessage{input}…  (fermeture d'un côté = fin de session)
+//   screen   : → TunnelOpen{max_width,fps,codecs…}   ← TunnelMessage{reply|frame|pong}…
+//              → TunnelMessage{input|settings|ping|ack|keyframe_request}…
+//              (fermeture d'un côté = fin de session)
 
 message TunnelOpen {
   string tunnel_id = 1;
@@ -331,6 +332,43 @@ message TunnelOpen {
   // Session d'écran : largeur maximale et images par seconde souhaitées.
   uint32 max_width = 8;
   uint32 fps = 9;
+  // Session d'écran : qualité JPEG (1 à 100, 0 = défaut de l'appareil).
+  uint32 quality = 10;
+  // Session d'écran : formats que le spectateur sait décoder, du préféré au
+  // moins bon ("av1", "h264", "jpeg"). Vide = "jpeg" seul (anciennes versions),
+  // et le spectateur n'accuse alors pas réception des images.
+  repeated string codecs = 11;
+  // Session d'écran (vidéo) : débit visé en kbit/s (0 = défaut de l'appareil).
+  uint32 bitrate_kbps = 12;
+  // Session d'écran : retard maximal toléré dans la file d'envoi, en ms. Au-delà,
+  // les images sont abandonnées jusqu'à la prochaine image clé (0 = défaut).
+  uint32 latency_ms = 13;
+}
+
+// Réglages d'une session d'écran, modifiables en cours de session
+// (spectateur → appareil partagé). 0 = inchangé.
+message StreamSettings {
+  uint32 max_width = 1;
+  uint32 fps = 2;
+  uint32 quality = 3;
+  uint32 bitrate_kbps = 4;
+  uint32 latency_ms = 5;
+}
+
+// Accusé de réception d'une image (spectateur → appareil partagé) : mesure le
+// retard réel de la file pour abandonner des images avant qu'il ne s'accumule.
+message FrameAck {
+  uint64 seq = 1;
+}
+
+// Le spectateur ne peut plus décoder (image perdue, erreur) : il demande une
+// image clé, décodable sans les précédentes.
+message KeyframeRequest {}
+
+// Mesure de latence : le spectateur envoie l'heure de SON horloge, l'appareil
+// partagé la renvoie telle quelle (pong) après les images déjà en file.
+message Ping {
+  int64 sent_ms = 1;
 }
 
 message FileEntry {
@@ -354,10 +392,18 @@ message TunnelReply {
 }
 
 message ScreenFrame {
-  bytes jpeg = 1;
+  // Image JPEG, ou unité d'accès vidéo : H.264 en flux Annex B, AV1 en OBU
+  // (paramètres de séquence répétés devant chaque image clé).
+  bytes data = 1;
   uint32 width = 2;
   uint32 height = 3;
   int64 timestamp_ms = 4;
+  // "jpeg" (ou vide), "h264", "av1".
+  string codec = 5;
+  // Décodable seule (toujours vrai en JPEG).
+  bool keyframe = 6;
+  // Numéro d'ordre, à partir de 1 (0 : ancien appareil, pas d'accusé).
+  uint64 seq = 7;
 }
 
 enum GlobalAction {
@@ -377,7 +423,22 @@ message InputEvent {
     LongPress long_press = 3;
     GlobalAction global = 4;
     string text = 5;
+    // Toucher continu (mode jeu) : doigt posé, déplacé, levé.
+    Touch touch = 6;
   }
+}
+
+enum TouchAction {
+  TOUCH_ACTION_UNSPECIFIED = 0;
+  TOUCH_DOWN = 1;
+  TOUCH_MOVE = 2;
+  TOUCH_UP = 3;
+}
+
+message Touch {
+  TouchAction action = 1;
+  float x = 2;
+  float y = 3;
 }
 
 message Tap {
@@ -403,6 +464,11 @@ message TunnelMessage {
     TunnelReply reply = 1;
     ScreenFrame frame = 2;
     InputEvent input = 3;
+    StreamSettings settings = 4;
+    Ping ping = 5;
+    Ping pong = 6;
+    FrameAck ack = 7;
+    KeyframeRequest keyframe_request = 8;
   }
 }
 

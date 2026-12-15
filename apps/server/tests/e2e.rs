@@ -528,8 +528,10 @@ async fn files_between_devices_and_server() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn screen_sharing_session() {
-    use relais_core::ViewerEvent;
-    use relais_proto::{InputEvent, ScreenFrame, Tap, input_event};
+    use relais_core::{FramePush, ViewerEvent};
+    use relais_proto::{
+        InputEvent, ScreenFrame, StreamSettings, Tap, Touch, TouchAction, codec, input_event,
+    };
 
     let f = Fixture::start();
     let phone_profile = f.pair("Téléphone", DeviceKind::Phone).await;
@@ -540,38 +542,94 @@ async fn screen_sharing_session() {
     wait_connected(&phone, &mut phone_rx).await;
     wait_connected(&desktop, &mut desktop_rx).await;
 
-    let mut viewer = desktop.open_screen(&phone_id, 720, 15).await.unwrap();
-    let (session, max_width) = wait_for(&mut phone_rx, |e| match e {
+    let asked = StreamSettings {
+        max_width: 720,
+        fps: 30,
+        quality: 65,
+        bitrate_kbps: 8_000,
+        latency_ms: 50,
+    };
+    let mut viewer = desktop
+        .open_screen(&phone_id, asked, &[codec::AV1, codec::H264])
+        .await
+        .unwrap();
+    let (session, settings, codecs) = wait_for(&mut phone_rx, |e| match e {
         ClientEvent::ScreenRequested {
             session_id,
-            max_width,
+            settings,
+            codecs,
             ..
-        } => Some((session_id.clone(), *max_width)),
+        } => Some((session_id.clone(), *settings, codecs.clone())),
         _ => None,
     })
     .await;
-    assert_eq!(max_width, 720);
+    assert_eq!(settings, asked);
     assert_eq!(session, viewer.session_id);
+    assert_eq!(codecs, ["av1", "h264", "jpeg"]);
 
-    // Le téléphone envoie des images.
-    for i in 0..3u8 {
-        assert!(phone.push_screen_frame(
-            &session,
-            ScreenFrame {
-                jpeg: vec![0xff, 0xd8, i],
-                width: 720,
-                height: 1600,
-                timestamp_ms: i as i64,
-            }
-        ));
+    // Vidéo : rien ne part avant une image clé, puis les images s'enchaînent.
+    let video = |i: u8, keyframe: bool| ScreenFrame {
+        data: vec![0, 0, 0, 1, i],
+        width: 720,
+        height: 1600,
+        timestamp_ms: i64::from(i),
+        codec: codec::H264.to_owned(),
+        keyframe,
+        seq: 0,
+    };
+    assert_eq!(
+        phone.push_screen_frame(&session, video(0, false)),
+        FramePush::KeyframeNeeded
+    );
+    for i in 1..4u8 {
+        assert_eq!(
+            phone.push_screen_frame(&session, video(i, i == 1)),
+            FramePush::Sent
+        );
         match tokio::time::timeout(TIMEOUT, viewer.next()).await.unwrap() {
             Some(ViewerEvent::Frame(frame)) => {
-                assert_eq!(frame.jpeg[2], i);
+                assert_eq!(frame.data[4], i);
+                assert_eq!(frame.seq, u64::from(i));
+                assert_eq!(frame.codec, "h264");
                 assert_eq!(frame.height, 1600);
             }
             other => panic!("image attendue : {other:?}"),
         }
     }
+
+    // Spectateur qui ne lit plus : sans accusés, le téléphone abandonne les
+    // images au lieu d'allonger la file (latence bornée à ~50 ms ici).
+    let mut sent = 0;
+    let dropped = tokio::time::timeout(TIMEOUT, async {
+        loop {
+            match phone.push_screen_frame(&session, video(9, false)) {
+                FramePush::Sent => sent += 1,
+                FramePush::Dropped => break,
+                other => panic!("résultat inattendu : {other:?}"),
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert!(dropped.is_ok(), "aucune image abandonnée");
+    assert!(sent < 40, "{sent} images envoyées avant l'abandon");
+    // Il relit : les accusés reviennent, une image clé est redemandée.
+    let recovered = tokio::time::timeout(TIMEOUT, async {
+        loop {
+            while viewer.try_next().is_some() {}
+            match phone.push_screen_frame(&session, video(10, false)) {
+                FramePush::KeyframeNeeded => break,
+                FramePush::Closed => panic!("session fermée"),
+                _ => tokio::time::sleep(Duration::from_millis(10)).await,
+            }
+        }
+    })
+    .await;
+    assert!(recovered.is_ok(), "pas de demande d'image clé");
+    assert_eq!(
+        phone.push_screen_frame(&session, video(11, true)),
+        FramePush::Sent
+    );
 
     // Le PC touche l'écran.
     assert!(viewer.send_input(InputEvent {
@@ -584,6 +642,80 @@ async fn screen_sharing_session() {
     .await;
     assert!(matches!(input.kind, Some(input_event::Kind::Tap(t)) if t.x == 0.5 && t.y == 0.25));
 
+    // Mode jeu : doigt posé, déplacé, levé, transmis dans l'ordre.
+    let control = viewer.control().unwrap();
+    for (action, x) in [
+        (TouchAction::TouchDown, 0.1),
+        (TouchAction::TouchMove, 0.2),
+        (TouchAction::TouchUp, 0.3),
+    ] {
+        assert!(control.send_input(InputEvent {
+            kind: Some(input_event::Kind::Touch(Touch {
+                action: action as i32,
+                x,
+                y: 0.5,
+            })),
+        }));
+    }
+    let mut actions = Vec::new();
+    while actions.len() < 3 {
+        let touch = wait_for(&mut phone_rx, |e| match e {
+            ClientEvent::ScreenInput { input, .. } => match &input.kind {
+                Some(input_event::Kind::Touch(t)) => Some(*t),
+                _ => None,
+            },
+            _ => None,
+        })
+        .await;
+        actions.push(touch.action);
+    }
+    assert_eq!(
+        actions,
+        [
+            TouchAction::TouchDown as i32,
+            TouchAction::TouchMove as i32,
+            TouchAction::TouchUp as i32
+        ]
+    );
+
+    // Réglages changés en cours de session : le téléphone est prévenu.
+    let faster = StreamSettings {
+        max_width: 480,
+        fps: 60,
+        quality: 40,
+        bitrate_kbps: 16_000,
+        latency_ms: 400,
+    };
+    assert!(control.set_settings(faster));
+    let applied = wait_for(&mut phone_rx, |e| match e {
+        ClientEvent::ScreenSettings {
+            session_id,
+            settings,
+        } if *session_id == session => Some(*settings),
+        _ => None,
+    })
+    .await;
+    assert_eq!(applied, faster);
+
+    // Latence : le ping revient en mesure d'aller-retour.
+    assert!(control.ping());
+    let latency = tokio::time::timeout(TIMEOUT, async {
+        loop {
+            match viewer.next().await {
+                Some(ViewerEvent::Latency(ms)) => break ms,
+                Some(_) => continue,
+                None => panic!("session terminée"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(latency < 5_000, "latence : {latency} ms");
+    // Une tâche de fond (ping) ne garde qu'une référence faible : elle ne doit
+    // pas empêcher l'arrêt de la session.
+    let background = control.downgrade();
+    drop(control);
+
     // Le PC arrête : le téléphone est prévenu.
     viewer.stop();
     wait_for(&mut phone_rx, |e| {
@@ -591,9 +723,10 @@ async fn screen_sharing_session() {
             .then_some(())
     })
     .await;
+    assert!(background.upgrade().is_none());
 
     // Refus côté téléphone (autorisation refusée).
-    let mut viewer = desktop.open_screen(&phone_id, 720, 15).await.unwrap();
+    let mut viewer = desktop.open_screen(&phone_id, asked, &[]).await.unwrap();
     let session = wait_for(&mut phone_rx, |e| match e {
         ClientEvent::ScreenRequested { session_id, .. } => Some(session_id.clone()),
         _ => None,

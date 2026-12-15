@@ -133,6 +133,35 @@ pub mod tunnel_kind {
     pub const SCREEN: &str = "screen";
 }
 
+/// Formats d'image du partage d'écran (champ `codec` de [`ScreenFrame`]).
+pub mod codec {
+    /// Images fixes : repli universel, sans état entre les images.
+    pub const JPEG: &str = "jpeg";
+    /// Vidéo H.264 (flux Annex B).
+    pub const H264: &str = "h264";
+    /// Vidéo AV1 (OBU), libre de droits, meilleure compression.
+    pub const AV1: &str = "av1";
+
+    /// Format d'une image (`jpeg` si non précisé, comme les anciennes versions).
+    pub fn of(frame: &super::ScreenFrame) -> &str {
+        if frame.codec.is_empty() {
+            JPEG
+        } else {
+            &frame.codec
+        }
+    }
+
+    /// Nom affiché.
+    pub fn label(codec: &str) -> &str {
+        match codec {
+            H264 => "H.264",
+            AV1 => "AV1",
+            JPEG => "JPEG",
+            other => other,
+        }
+    }
+}
+
 impl TunnelReply {
     /// Réponse d'erreur.
     pub fn failure(error: impl Into<String>) -> Self {

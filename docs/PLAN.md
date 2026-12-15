@@ -107,7 +107,9 @@ DevicesManagement/
 - Stockage sur le serveur (dont sauvegarde automatique des photos, optionnelle).
 
 ### Contrôle à distance
-- Recopie d'écran 30–60 i/s, débit adaptatif (encodeur matériel MediaCodec H.264).
+- Recopie d'écran 30–120 i/s en vidéo encodée par la puce du téléphone (MediaCodec) : AV1 (libre de droits)
+  si disponible, sinon H.264 ; décodage libre sur le PC (rav1d, OpenH264). Latence bornée : le téléphone
+  abandonne les images quand le réseau prend du retard et repart sur une image clé.
 - Souris/clavier → appuis, glissements, défilement, saisie de texte, boutons Accueil / Retour / Récents, rotation.
 - Capture d'écran et enregistrement depuis le PC.
 
@@ -187,7 +189,7 @@ Ce que je peux valider ici (conteneur Linux) : cœur, serveur, tests d'intégrat
 | 7 — Packaging serveur | ✅ binaires statiques musl x86_64/arm64, archives avec `install.sh`, paquets `.deb`, Docker, systemd |
 | 8 — Release automatique | ✅ `release.yml` : à chaque commit sur `main`, version calculée, toutes les plateformes publiées (GitHub Release + GHCR) |
 | 5 — Fichiers | ✅ navigation et transferts entre tous les appareils (tunnels QUIC relayés par le serveur, dossier de fichiers du serveur), « Partager » → Relais sur Android. Pas encore : reprise d'un transfert coupé, glisser-déposer, miniatures de la galerie, sauvegarde automatique des photos |
-| 6 — Contrôle à distance | ✅ écran du téléphone en JPEG successifs (15 i/s, 720 px), gestes, touches système et saisie par le service d'accessibilité, accord explicite à chaque session. Écart avec le plan : pas encore d'encodage matériel H.264 (MediaCodec) |
+| 6 — Contrôle à distance | ✅ flux vidéo AV1/H.264 encodé par la puce du téléphone (JPEG en repli), réglages en direct (définition, i/s, débit, latence), mode jeu, gestes, touches système et saisie par le service d'accessibilité, accord explicite à chaque session. Reste : chemin direct en réseau local, son, plusieurs doigts |
 | Notifications partagées | ✅ choix par application, interrupteur général, tout activer / tout désactiver, tuile des réglages rapides, pause depuis la notification |
 | Consommation au repos | ✅ audit et corrections : plus de diffusion périodique du serveur, keep-alive uniquement côté client (20 s / 45 s téléphone), aucune minuterie ni redessin d'interface au repos |
 | 9 — Options | ✅ presse-papiers, application Linux. ⏳ hors V1 : audio des appels (HFP), mode ADB, chiffrement de bout en bout |

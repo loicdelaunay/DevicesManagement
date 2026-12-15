@@ -28,6 +28,7 @@ notifications, SMS, appels, fichiers et prise de contrôle du téléphone depuis
 | Notifications partagées : choix des applications sur le téléphone, interrupteur général, tout activer / tout désactiver, tuile des réglages rapides, bouton pause | ✅ fait (écran vérifié en aperçu ; Android à valider sur téléphone) |
 | Fichiers : parcourir, télécharger et envoyer entre appareils (téléphone, PC, serveur), « Partager » → Relais sur Android | ✅ fait, testé de bout en bout (PC et serveur) ; Android à valider sur téléphone |
 | Contrôle à distance : écran du téléphone sur le PC, gestes, touches Retour/Accueil/Récents, saisie de texte | ✅ fait, testé de bout en bout avec un téléphone simulé ; Android à valider sur téléphone |
+| Flux vidéo du contrôle à distance : AV1 ou H.264 encodé par la puce du téléphone, décodé par rav1d / OpenH264 sur le PC ; définition, images par seconde (jusqu'à 120), débit, latence et mode jeu réglables en direct | ✅ fait, testé avec un téléphone simulé (AV1, H.264, JPEG) ; encodeurs du téléphone à valider sur appareil |
 | Presse-papiers partagé (ordinateurs automatiquement, téléphone par bouton ou « Partager ») | ✅ fait |
 | Fonctions de synchronisation activables sur chaque appareil (notifications, messages, appels, fichiers, contrôle, presse-papiers, état), capacités affichées | ✅ fait, testé de bout en bout |
 | Mises à jour : serveur automatique, proposition dans les applications, alerte de versions différentes | ✅ fait (serveur et application Linux testés avec une fausse publication ; Windows, macOS et Android à valider) |
@@ -121,6 +122,11 @@ Installation : `adb install -r app-debug.apk`, ou copie du fichier sur le télé
   chaque session (notification ou fenêtre), puis Android demande l'accord de capture. Les gestes passent par le
   service d'accessibilité « Relais – contrôle à distance » (Paramètres › Autorisations). Clic : appui ;
   glisser : balayage ; maintenir : appui long ; molette : défilement ; boutons Retour, Accueil, Récents.
+  Carte « Flux vidéo » : définition (720p, 1080p, native), images par seconde (30, 60, 120), débit
+  (4 à 32 Mbit/s), latence (minimale : images sautées dès que le réseau ralentit ; fluide : tolère un
+  réseau lent) et mode jeu (doigt transmis en continu). Format : AV1 si le téléphone a un encodeur AV1
+  matériel, sinon H.264 ; images JPEG avec les anciennes versions. La ligne sous l'écran indique le
+  format, la définition, les images par seconde, le débit et la latence aller-retour.
 - **Presse-papiers** : Paramètres › Presse-papiers. Ordinateurs : copie automatique entre eux (et vers le
   téléphone). Téléphone : bouton « Envoyer » (Android ne laisse lire le presse-papiers qu'à l'application
   au premier plan).

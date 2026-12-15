@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use anyhow::{Context, Result};
-use relais_core::{Client, ClientEvent, ClientOptions, ConnectionState, Profile};
+use relais_core::{Client, ClientEvent, ClientOptions, ConnectionState, FramePush, Profile};
 use relais_crypto::PairingUri;
 use relais_proto::{DeviceKind, ScreenFrame, SetClipboard, command, now_ms};
 use serde_json::json;
@@ -168,8 +168,8 @@ impl Core {
                     Ok(ClientEvent::ScreenRequested {
                         session_id,
                         from,
-                        max_width,
-                        fps,
+                        settings,
+                        codecs,
                     }) => {
                         let name = weak
                             .upgrade()
@@ -177,9 +177,22 @@ impl Core {
                             .unwrap_or(from);
                         let data = json!({
                             "sessionId": session_id, "from": name,
-                            "maxWidth": max_width, "fps": fps,
+                            "maxWidth": settings.max_width, "fps": settings.fps,
+                            "quality": settings.quality, "bitrateKbps": settings.bitrate_kbps,
+                            "codecs": codecs,
                         });
                         sink.on_event("screen_request", &data.to_string());
+                    }
+                    Ok(ClientEvent::ScreenSettings {
+                        session_id,
+                        settings,
+                    }) => {
+                        let data = json!({
+                            "sessionId": session_id, "maxWidth": settings.max_width,
+                            "fps": settings.fps, "quality": settings.quality,
+                            "bitrateKbps": settings.bitrate_kbps,
+                        });
+                        sink.on_event("screen_settings", &data.to_string());
                     }
                     Ok(ClientEvent::ScreenInput { session_id, input }) => {
                         if let Some(data) = model::input_to_json(&input) {
@@ -352,24 +365,29 @@ impl Core {
             .count()
     }
 
-    /// Image de l'écran pour une session en cours. `false` : session terminée.
+    /// Image de l'écran (JPEG, ou unité vidéo `h264` / `av1`) pour une session
+    /// en cours. Voir [`FramePush`] ; `Closed` aussi sans client.
     pub fn push_screen_frame(
         &self,
         session_id: &str,
-        jpeg: Vec<u8>,
-        width: u32,
-        height: u32,
-    ) -> bool {
+        data: Vec<u8>,
+        (width, height): (u32, u32),
+        codec: &str,
+        keyframe: bool,
+    ) -> FramePush {
         let Some(client) = self.client() else {
-            return false;
+            return FramePush::Closed;
         };
         client.push_screen_frame(
             session_id,
             ScreenFrame {
-                jpeg,
+                data,
                 width,
                 height,
                 timestamp_ms: now_ms(),
+                codec: codec.to_owned(),
+                keyframe,
+                seq: 0,
             },
         )
     }

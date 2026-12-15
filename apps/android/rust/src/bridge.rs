@@ -15,6 +15,9 @@ use jni::refs::Global;
 use jni::sys::{jboolean, jint};
 use jni::{Env, EnvUnowned, JValue, JavaVM, jni_sig, jni_str};
 
+use relais_core::FramePush;
+use relais_proto::codec;
+
 use crate::core::{self, PlatformSink};
 
 static NATIVE_CLASS: OnceLock<Global<JClass<'static>>> = OnceLock::new();
@@ -395,10 +398,46 @@ pub extern "system" fn Java_dev_relais_android_RelaisNative_pushScreenFrame<'c>(
         .with_env(|env| -> JniResult<jboolean> {
             let id = session_id.try_to_string(env)?;
             let bytes = env.convert_byte_array(&jpeg)?;
-            let alive = core::get().is_some_and(|c| {
-                c.push_screen_frame(&id, bytes, width.max(0) as u32, height.max(0) as u32)
+            let size = (width.max(0) as u32, height.max(0) as u32);
+            let outcome = core::get().map_or(FramePush::Closed, |c| {
+                c.push_screen_frame(&id, bytes, size, codec::JPEG, true)
             });
-            Ok(to_jboolean(alive))
+            Ok(to_jboolean(outcome != FramePush::Closed))
+        })
+        .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
+}
+
+/// `pushScreenVideo(sessionId, data, width, height, codec, keyframe)` : unité
+/// vidéo encodée (`h264` ou `av1`). Renvoie 0 (envoyée), 1 (abandonnée,
+/// réseau en retard), 2 (abandonnée : produire une image clé) ou -1 (session
+/// terminée).
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub extern "system" fn Java_dev_relais_android_RelaisNative_pushScreenVideo<'c>(
+    mut unowned: EnvUnowned<'c>,
+    _class: JClass<'c>,
+    session_id: JString<'c>,
+    data: JByteArray<'c>,
+    width: jint,
+    height: jint,
+    codec_name: JString<'c>,
+    keyframe: jboolean,
+) -> jint {
+    unowned
+        .with_env(|env| -> JniResult<jint> {
+            let id = session_id.try_to_string(env)?;
+            let format = codec_name.try_to_string(env)?;
+            let bytes = env.convert_byte_array(&data)?;
+            let size = (width.max(0) as u32, height.max(0) as u32);
+            let outcome = core::get().map_or(FramePush::Closed, |c| {
+                c.push_screen_frame(&id, bytes, size, &format, keyframe)
+            });
+            Ok(match outcome {
+                FramePush::Sent => 0,
+                FramePush::Dropped => 1,
+                FramePush::KeyframeNeeded => 2,
+                FramePush::Closed => -1,
+            })
         })
         .resolve::<jni::errors::ThrowRuntimeExAndDefault>()
 }

@@ -52,8 +52,22 @@ object RelaisNative {
     /** Copie un texte sur les ordinateurs en ligne ; renvoie leur nombre. */
     @JvmStatic external fun sendClipboard(text: String): Int
 
-    /** Image de l'écran partagé ; `false` si la session est terminée. */
+    /** Image JPEG de l'écran partagé ; `false` si la session est terminée. */
     @JvmStatic external fun pushScreenFrame(sessionId: String, jpeg: ByteArray, width: Int, height: Int): Boolean
+
+    /**
+     * Unité vidéo encodée (`codec` : « h264 » ou « av1 ») ; renvoie 0 (envoyée),
+     * 1 (abandonnée : réseau en retard), 2 (abandonnée : produire une image clé)
+     * ou -1 (session terminée).
+     */
+    @JvmStatic external fun pushScreenVideo(
+        sessionId: String,
+        data: ByteArray,
+        width: Int,
+        height: Int,
+        codec: String,
+        keyframe: Boolean,
+    ): Int
 
     @JvmStatic external fun rejectScreen(sessionId: String, reason: String)
 
@@ -97,6 +111,7 @@ object RelaisNative {
             when (kind) {
                 "screen_request" -> ScreenShare.onRequest(app, json)
                 "screen_input" -> ScreenShare.onInput(app, json)
+                "screen_settings" -> ScreenShare.onSettings(json)
                 "screen_stopped" -> ScreenShare.onStopped(JSONObject(json).getString("sessionId"))
                 "file_received" -> Files.onReceived(app, json)
                 "features_changed" -> NotificationFilter.onFeaturesChanged(app)

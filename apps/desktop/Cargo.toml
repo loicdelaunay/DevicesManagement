@@ -20,7 +20,7 @@ skia = ["slint/renderer-skia"]
 
 [dependencies]
 relais-core.workspace = true
-relais-ui.workspace = true
+relais-ui = { workspace = true, features = ["video"] }
 relais-proto.workspace = true
 slint = { workspace = true, features = ["std", "compat-1-2", "backend-winit", "renderer-software", "accessibility", "system-tray"] }
 tokio.workspace = true

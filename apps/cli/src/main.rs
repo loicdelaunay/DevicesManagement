@@ -84,6 +84,10 @@ enum Commands {
         /// Accepte les sessions de contrôle à distance avec un écran de test animé.
         #[arg(long)]
         screen: bool,
+        /// Formats que l'écran de test peut produire (ex. « h264,jpeg ») ; par
+        /// défaut tous : av1, h264, jpeg.
+        #[arg(long, value_delimiter = ',')]
+        screen_codecs: Vec<String>,
     },
     /// Fichiers d'un autre appareil (ou du serveur).
     Files {
@@ -174,6 +178,7 @@ async fn main() -> Result<()> {
             auto_reply,
             share,
             screen,
+            screen_codecs,
         } => {
             let options = ClientOptions {
                 shared_dir: share,
@@ -182,7 +187,10 @@ async fn main() -> Result<()> {
             let (client, mut rx) = connect_with(&profile, options).await?;
             let client = std::sync::Arc::new(client);
             println!("Connecté. Ctrl+C pour quitter.");
-            let mut screens = demo_screen::Screens::default();
+            let mut screens = demo_screen::Screens {
+                codecs: (!screen_codecs.is_empty()).then_some(screen_codecs),
+                ..Default::default()
+            };
             loop {
                 tokio::select! {
                     _ = tokio::signal::ctrl_c() => break,
@@ -533,12 +541,21 @@ fn print_event(client: &Client, event: &ClientEvent) {
         ClientEvent::Transfer(_) => {}
         ClientEvent::ScreenRequested {
             from,
-            max_width,
-            fps,
+            settings,
+            codecs,
             ..
         } => println!(
-            "[écran] demandé par {} ({max_width} px, {fps} i/s)",
-            client.state().device_name(from)
+            "[écran] demandé par {} ({} px, {} i/s, {} kbit/s, latence {} ms, formats {})",
+            client.state().device_name(from),
+            settings.max_width,
+            settings.fps,
+            settings.bitrate_kbps,
+            settings.latency_ms,
+            codecs.join(", ")
+        ),
+        ClientEvent::ScreenSettings { settings, .. } => println!(
+            "[écran] réglages : {} px, {} i/s, {} kbit/s, latence {} ms",
+            settings.max_width, settings.fps, settings.bitrate_kbps, settings.latency_ms
         ),
         ClientEvent::ScreenInput { input, .. } => println!("[écran] geste : {:?}", input.kind),
         ClientEvent::ScreenStopped { .. } => println!("[écran] session terminée"),

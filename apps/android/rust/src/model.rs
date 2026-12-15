@@ -6,8 +6,8 @@
 use anyhow::{Result, bail};
 use relais_proto::{
     CallAction, CallEvent, CallState, Command, DeviceStatus, GlobalAction, InputEvent,
-    NotificationAction, NotificationPosted, NotificationRemoved, SmsMessage, command, event,
-    input_event,
+    NotificationAction, NotificationPosted, NotificationRemoved, SmsMessage, TouchAction, command,
+    event, input_event,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -227,6 +227,15 @@ pub fn input_to_json(input: &InputEvent) -> Option<String> {
             json!({ "type": "global", "action": action })
         }
         input_event::Kind::Text(text) => json!({ "type": "text", "text": text }),
+        input_event::Kind::Touch(t) => {
+            let action = match TouchAction::try_from(t.action).ok()? {
+                TouchAction::TouchDown => "down",
+                TouchAction::TouchMove => "move",
+                TouchAction::TouchUp => "up",
+                TouchAction::Unspecified => return None,
+            };
+            json!({ "type": "touch", "action": action, "x": t.x, "y": t.y })
+        }
     };
     Some(value.to_string())
 }
@@ -302,6 +311,16 @@ mod tests {
         };
         assert!(input_to_json(&back).unwrap().contains("\"back\""));
         assert!(input_to_json(&InputEvent { kind: None }).is_none());
+        let touch = InputEvent {
+            kind: Some(input_event::Kind::Touch(relais_proto::Touch {
+                action: TouchAction::TouchMove as i32,
+                x: 0.25,
+                y: 0.75,
+            })),
+        };
+        let v: serde_json::Value = serde_json::from_str(&input_to_json(&touch).unwrap()).unwrap();
+        assert_eq!(v["type"], "touch");
+        assert_eq!(v["action"], "move");
     }
 
     #[test]

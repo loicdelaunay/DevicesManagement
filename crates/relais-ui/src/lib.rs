@@ -10,6 +10,7 @@ mod files;
 mod screen;
 mod sharing;
 mod updates;
+mod video;
 
 pub use sharing::{NotificationSharing, SharedApp};
 
@@ -171,6 +172,15 @@ pub struct Preferences {
     pub desktop_notifications: bool,
     /// Presse-papiers partagé (désactivé par défaut : il peut contenir des secrets).
     pub clipboard_sync: bool,
+    /// Contrôle à distance : définition, images par seconde, débit, latence et
+    /// format (indices des choix de la page Contrôle), toucher continu (mode jeu).
+    pub screen_resolution: i32,
+    pub screen_fps: i32,
+    #[serde(alias = "screen_quality")]
+    pub screen_bitrate: i32,
+    pub screen_latency: i32,
+    pub screen_codec: i32,
+    pub screen_game_mode: bool,
 }
 
 impl Default for Preferences {
@@ -179,6 +189,12 @@ impl Default for Preferences {
             theme_mode: 0,
             desktop_notifications: true,
             clipboard_sync: false,
+            screen_resolution: 1,
+            screen_fps: 1,
+            screen_bitrate: 1,
+            screen_latency: 1,
+            screen_codec: 0,
+            screen_game_mode: false,
         }
     }
 }
@@ -234,7 +250,12 @@ struct Shared {
     prefs: Mutex<Preferences>,
     refresh_pending: AtomicBool,
     /// Gestes vers l'écran du téléphone (session de contrôle en cours).
-    screen_input: Mutex<Option<tokio::sync::mpsc::Sender<relais_proto::InputEvent>>>,
+    /// Session de contrôle à distance en cours (gestes, réglages, mesures).
+    screen_control: Mutex<Option<relais_core::ScreenControl>>,
+    /// Mode jeu : dernier déplacement envoyé (limite le débit des gestes).
+    screen_touch: Mutex<screen::TouchThrottle>,
+    /// Taille affichée de l'écran du téléphone, en pixels physiques (0 : inconnue).
+    screen_view: Mutex<(u32, u32)>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -258,7 +279,9 @@ pub fn bind(ui: &AppWindow, profile: Profile, runtime: Handle, hooks: Arc<dyn Ho
         view: Mutex::new(ViewState::default()),
         prefs: Mutex::new(prefs.clone()),
         refresh_pending: AtomicBool::new(false),
-        screen_input: Mutex::new(None),
+        screen_control: Mutex::new(None),
+        screen_touch: Mutex::new(screen::TouchThrottle::default()),
+        screen_view: Mutex::new((0, 0)),
     });
 
     let state = ui.global::<AppState>();

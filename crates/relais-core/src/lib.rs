@@ -14,8 +14,8 @@ pub mod profile;
 pub mod state;
 
 pub use client::{
-    Client, ClientEvent, ClientOptions, ConnectionState, ScreenViewer, ServerInfo,
-    TransferProgress, ViewerEvent,
+    Client, ClientEvent, ClientOptions, ConnectionState, FramePush, ScreenControl, ScreenViewer,
+    ServerInfo, TransferProgress, ViewerEvent, WeakScreenControl,
 };
 pub use pairing::{PairingOutcome, pair};
 pub use profile::{DeviceConfig, Profile};
